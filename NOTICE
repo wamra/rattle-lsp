@@ -1,0 +1,7 @@
+rattle-lsp
+Copyright (c) 2026 wamra. Licensed under the Apache License 2.0 (see LICENSE).
+
+The Rattle parser in this repository is an independent implementation, written
+against the grammar specification and the tests of
+https://github.com/anthropics/rattle (Apache-2.0, Copyright 2026 Anthropic
+PBC). No source files of that repository are redistributed here.

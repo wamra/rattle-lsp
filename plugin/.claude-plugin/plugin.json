@@ -1,0 +1,9 @@
+{
+  "name": "rattle-lsp",
+  "version": "0.1.0",
+  "description": "Language server for Rattle .rt files. Version 0.1.0 is in development: it parses .rt files losslessly with error recovery and provides the language server shell.",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "wamra"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "rattle": {
+    "command": "${CLAUDE_PLUGIN_ROOT}/bin/rattle-lsp",
+    "args": ["serve"],
+    "extensionToLanguage": { ".rt": "rattle" },
+    "startupTimeout": 10000,
+    "maxRestarts": 3
+  }
+}
