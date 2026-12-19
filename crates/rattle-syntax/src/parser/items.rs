@@ -1,6 +1,9 @@
 //! Items (`specs/Grammar/Items.antt`) and their recovery.
 
+use super::extent;
+use super::to_size;
 use super::types::PathMode;
+use rowan::TextRange;
 use super::{Marker, Parser};
 use crate::syntax_kind::SyntaxKind::*;
 
@@ -224,12 +227,59 @@ impl Parser<'_> {
         self.contract_clauses();
         if !self.eat(SEMI) {
             if self.at(L_CURLY) {
-                self.block();
+                self.fn_body();
             } else {
                 self.error("expected `{` or `;`");
             }
         }
         self.complete(cp, FN);
+    }
+
+    /// A function's body. The compiler delimits it by counting braces, and reads
+    /// what is inside it apart; AnTT text there cannot reach past it. Where that
+    /// scan and this parser disagree on the end, the compiler reports an error.
+    fn fn_body(&mut self) {
+        let Some(open) = self.toks.get(self.pos).copied() else {
+            return;
+        };
+        let limit = self.limit();
+        let all = self.text.as_bytes();
+        let end = extent::close(all.get(..limit).unwrap_or(all), open.start, true);
+        if end.is_none() {
+            let range = TextRange::new(to_size(open.start), to_size(open.end));
+            self.error_at(range, "this brace is never closed");
+        }
+        self.limits.push(end.unwrap_or(limit));
+        self.block_end = None;
+        self.block();
+        self.limits.pop();
+        let (Some(end), Some(ours)) = (end, self.block_end.take()) else {
+            return;
+        };
+        if ours < end {
+            // The body, as read inside, ended early; what is left is no part of it.
+            if let Some(next) = self.toks.get(self.pos).copied() {
+                if next.start < end {
+                    let range = TextRange::new(to_size(next.start), to_size(next.end));
+                    self.error_at(range, "expected the end of the body");
+                }
+            }
+        } else if ours > end {
+            // The body, as read inside, needs one more brace than the text has.
+            self.error_at(TextRange::empty(to_size(end)), "expected `}`");
+        }
+    }
+
+    /// An item in a body. The compiler skips it by the bracket tree and then reads
+    /// it apart, which needs a `;` or braces at its end.
+    pub(crate) fn item_in_body(&mut self, cp: Marker) {
+        if let Some(first) = self.toks.get(self.pos).copied() {
+            if extent::item_end(self.text, first.start, self.limit()).is_none() {
+                let range = TextRange::new(to_size(first.start), to_size(first.end));
+                self.error_at(range, "this item has no `;` or braces at its end");
+            }
+        }
+        self.item_after_attrs(cp);
     }
 
     fn param_list(&mut self) {
@@ -257,7 +307,7 @@ impl Parser<'_> {
 
     fn param(&mut self) -> bool {
         let m = self.start();
-        self.attrs();
+        self.hints(false);
         if self.at_receiver() {
             if self.eat(AMP) {
                 self.eat(LIFETIME);
@@ -456,7 +506,7 @@ impl Parser<'_> {
     }
 
     /// A name or `_` for a constant or a static.
-    fn value_name(&mut self) {
+    pub(crate) fn value_name(&mut self) {
         if self.at(UNDERSCORE) {
             let n = self.start();
             self.bump();

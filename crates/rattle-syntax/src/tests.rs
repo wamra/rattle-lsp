@@ -87,7 +87,7 @@ fn main() { println!("{}", 1); }
 
 #[test]
 fn contract_clauses_hold_antt_text() {
-    let text = "fn f<T>(x: &mut T, n: usize) -> usize\n    requires { 0 < n }\n    requires* { x.old ≡ x.old }\n    ensures r { r ≡ n -- } in a comment\n    }\n    ensures { \"}\" ≡ «a}b» }\n    ghost g: { ℕ }\n    panics_only_if { ⊥ }\n    total_if { forever ≡ false }\n    canceled { n.new ≡ n.old }\n    requires io { io.old ≡ [] }\n    always io { specs.Own (λ calls. length calls ≤ 1) io.log }\n    spec { {- } -} 1 }\n    for \"x86-64-v3\" { 1 }\n{\n    n\n}\n";
+    let text = "fn f<T>(x: &mut T, n: usize) -> usize\n    requires { 0 < n }\n    requires* { x.old ≡ x.old }\n    ensures r {\n r ≡ n -- } in a comment\n    }\n    ensures { \"}\" ≡ «a}b» }\n    ghost g: { ℕ }\n    panics_only_if { ⊥ }\n    total_if { forever ≡ false }\n    canceled { n.new ≡ n.old }\n    requires io { io.old ≡ [] }\n    always io { specs.Own (λ calls. length calls ≤ 1) io.log }\n    spec { {- } -} 1 }\n    for \"x86-64-v3\" { 1 }\n{\n    n\n}\n";
     let root = assert_clean(text);
     assert_eq!(count(&root, CONTRACT_CLAUSE), 12);
     assert_eq!(count(&root, CONTRACT_BODY), 12);
@@ -106,7 +106,7 @@ fn contract_clauses_hold_antt_text() {
 #[test]
 fn antt_comment_may_hide_a_brace_that_rattle_would_see() {
     // The `'` below would start a lifetime or a char for the Rattle lexer.
-    let text = "fn f()\n    requires { x' ≡ y' -- it's a \"quote }\n    }\n    ensures { 1 }\n{ }\nfn g() { }\n";
+    let text = "fn f()\n    requires {\n x' ≡ y' -- it's a \"quote }\n    }\n    ensures { 1 }\n{ }\nfn g() { }\n";
     let root = assert_clean(text);
     assert_eq!(count(&root, FN), 2);
     assert_eq!(count(&root, CONTRACT_CLAUSE), 2);
@@ -116,7 +116,7 @@ fn antt_comment_may_hide_a_brace_that_rattle_would_see() {
 fn contract_body_survives_a_string_that_swallows_the_brace() {
     // An odd number of quotes in an AnTT comment: the Rattle lexer reads a string
     // that runs across the closing brace.
-    let text = "fn f()\n    requires { 1 -- a \" quote\n    }\n{ 1 }\nfn g() { \"x\" }\n";
+    let text = "fn f()\n    requires {\n 1 -- a \" quote\n    }\n{ 1 }\nfn g() { \"x\" }\n";
     let root = assert_clean(text);
     assert_eq!(count(&root, FN), 2);
 }
@@ -248,7 +248,7 @@ fn names_and_paths_have_their_own_kinds() {
     // `a::b::g` is PATH(PATH(PATH(a) :: b) :: g).
     let g = paths
         .iter()
-        .find(|p| p.text().to_string() == "a::b::g")
+        .find(|p| p.text() == "a::b::g")
         .expect("path a::b::g");
     let path = ast::Path::cast(g.clone()).expect("path");
     assert_eq!(
@@ -380,30 +380,89 @@ fn empty_and_tiny_inputs() {
 #[test]
 fn lexer_errors_are_reported_in_the_tree() {
     let (_, errors) = tree("fn f() { $ }");
-    assert!(errors.iter().any(|e| e.contains("unexpected character")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("no token starts with this character")), "{errors:?}");
     let (_, errors) = tree("fn f() { \"abc }");
     assert!(errors.iter().any(|e| e.contains("unterminated string")), "{errors:?}");
     let (_, errors) = tree("fn f() { } /* open");
     assert!(errors.iter().any(|e| e.contains("unterminated block comment")), "{errors:?}");
 }
 
-// ---- upstream issue 53: inputs the compiler rejects ----
+// ---- upstream issue 53 (anthropics/rattle#53): inputs that the spec rejects ----
+//
+// The issue calls these "falsely rejected" and the report may lead to a change of
+// the grammar. Until then this parser follows `specs/Hints.antt` and
+// `specs/Lookahead.antt`, which reject them, so that it agrees with the compiler.
 
 #[test]
-fn issue_53_inputs() {
-    // `#[allow(..)]` before a literal pattern in a match arm: accepted here.
-    let (_, errors) = tree("fn f() { match x { #[allow(unused)] 1 => 1, _ => 0 } }");
-    assert!(errors.is_empty(), "{errors:?}");
-    // `trait Shown: spec {}`: `spec {` is a clause, so the bound list is empty and
-    // the trait has no body.
+fn issue_53_hint_before_a_quoted_pattern() {
+    // Issue 53: `#[allow(..)]` before a char literal pattern is rejected. A hint
+    // followed by a quoted token is none, since that token could be a prefix.
+    for pattern in ["'a'", "\"s\"", "b'a'", "b\"s\"", "c\"s\"", "r#\"s\"#"] {
+        let text = format!("fn f() {{ match c {{ #[allow(unreachable_patterns)] {pattern} => 1, _ => 0 }} }}");
+        let (_, errors) = tree(&text);
+        assert!(!errors.is_empty(), "no error for {text}");
+    }
+    // Issue 53: the same hint before a number is accepted ("rightly accepted").
+    for pattern in ["1", "-1", "_", "A::B", "x", "(1, 2)"] {
+        let text = format!("fn f() {{ match n {{ #[allow(unreachable_patterns)] {pattern} => 1, _ => 0 }} }}");
+        assert_clean(&text);
+    }
+    // Without the hint, the quoted pattern is fine.
+    assert_clean("fn f() { match c { 'a' => 1, _ => 0 } }");
+}
+
+#[test]
+fn issue_53_spec_as_a_bound() {
+    // Issue 53: `trait Shown: spec {}` is rejected: `spec {` starts a clause, so the
+    // bound list is empty and the trait has no body.
     let (root, errors) = tree("trait Shown: spec {}");
     assert!(!errors.is_empty());
     assert_eq!(count(&root, TRAIT), 1);
-    // `-> impl Copy for "x86-64-v3" {..}`: `for "x86-64-v3" {..}` is a clause that
-    // takes the braces, so the function has no body.
+    // Issue 53: `spec + Sized` is accepted.
+    assert_clean("trait Shown: spec + Sized {}");
+}
+
+#[test]
+fn issue_53_for_clause_after_impl_trait() {
+    // Issue 53: `fn f() -> impl Copy for "x86-64-v3" { .. } { 1 }` is rejected as
+    // written in the report; `for "x86-64-v3" {..}` is a clause that takes the braces.
     let (root, errors) = tree("fn f() -> impl Copy for \"x86-64-v3\" { 1 }");
     assert!(!errors.is_empty());
     assert_eq!(count(&root, CONTRACT_CLAUSE), 1);
+    // Issue 53: even with a body after the clause, `for` after the bound reads as the
+    // start of a `for<..>` bound that lacks its `+`.
+    let (_, errors) = tree("fn f() -> impl Copy for \"x86-64-v3\" { 1 } { 1 }");
+    assert!(errors.iter().any(|e| e.contains("expected `+`")), "{errors:?}");
+    // Issue 53: the two forms that the report calls rightly accepted.
+    assert_clean("fn f() -> impl Copy ensures { 1 } { 1 }");
+    assert_clean("fn f() -> u8 for \"x86-64-v3\" { 1 } { 1 }");
+}
+
+#[test]
+fn hints_stand_before_arms_fields_parameters_and_closures_only() {
+    // The hint forms of `specs/Hints.antt`.
+    assert_clean(
+        "fn f(#[allow(unused)] a: u8) { let x = S { #[warn(c)] y: #[inline] |#[deny(d)] z| z }; \
+         match a { #[allow(a)] #[doc = \"x\"] _ => {} } let S { #[allow(u)] q, .. } = x; }",
+    );
+    for text in [
+        // Attributes that are no hints.
+        "fn f() { match a { #[cfg(a)] _ => {} } }",
+        "fn f() { S { #[inline] y } }",
+        "fn f() { g(# |x| x) }",
+        "fn f() { g(#[allow(a)] x) }",
+        "fn f() { S { #[clippy::a(kr\"a\")] y } }",
+        "fn f() { S { #[allow::a] y } }",
+        "fn f() { S { #[allow(a), total] y } }",
+        "fn f() { S { #[clippy::prelude::v1::test] y } }",
+        "fn f() { #[cfg(a)] let x = 1; }",
+        "fn f() { #[allow(a)] 'x'.f(); }",
+    ] {
+        let (_, errors) = tree(text);
+        assert!(!errors.is_empty(), "no error for {text}");
+    }
+    // A hint or another attribute may stand before an item in a body.
+    assert_clean("fn f() { #[allow(a)] #[derive(Clone)] struct S; }");
 }
 
 // ---- the typed layer ----
@@ -609,10 +668,10 @@ fn nesting_and_long_chains_together_stay_shallow() {
     assert_eq!(count(&root, FN), 2);
     // Path, call and binary chains at every level.
     let unit = "a::b.c()[0] + a::b.c()[0]";
+    let chain = ".m()".repeat(300);
     let text = format!(
-        "fn f() {{ let x = {}{};{} }}\nfn g() {{ }}",
+        "fn f() {{ let x = {}{unit}{chain};{} }}\nfn g() {{ }}",
         "foo(".repeat(90),
-        format!("{unit}{}", ".m()".repeat(300)),
         ")".repeat(90)
     );
     let (root, _) = tree(&text);
@@ -639,4 +698,90 @@ fn bound_lists_need_pluses() {
     let (_, errors) = tree("fn f() -> impl Copy for \"x86-64-v3\" { 1 }");
     assert!(!errors.is_empty());
     assert_clean("fn f() -> impl Copy + for<'a> Fn(&'a u8) { 1 }");
+}
+
+// ---- strictness: what the compiler's goldens show ----
+
+#[test]
+fn forbidden_characters_are_errors_everywhere() {
+    for text in [
+        "// a \u{7} bell\nfn f() {}",
+        "fn f() { \"\u{1}\" }",
+        "fn f() {} // lone \r carriage return",
+        "/* \u{202e} */ fn f() {}",
+        "fn f() {} // \u{200b}",
+        "fn f() {} // \u{85}",
+    ] {
+        let (_, errors) = tree(text);
+        assert!(
+            errors.iter().any(|e| e.contains("can't hold this character")),
+            "{text:?}: {errors:?}"
+        );
+    }
+    // Layout is fine: a tab, a line feed, a carriage return before a line feed.
+    assert_clean("fn f() {\r\n\t}\n");
+}
+
+#[test]
+fn text_that_is_no_token_is_an_error_in_a_token_tree_except_for_macros_and_antt() {
+    let (_, errors) = tree("fn f() { call!(a ` b); }");
+    assert!(errors.iter().any(|e| e.contains("no token starts")), "{errors:?}");
+    let (_, errors) = tree("unsafe extern \"C\" { macro_rules! m { ` } }");
+    assert!(errors.iter().any(|e| e.contains("no token starts")), "{errors:?}");
+    // `$` and `~` are tokens to a macro; AnTT text is not read as tokens.
+    assert_clean("macro_rules! m { ($x:expr) => { $x ~ $x }; }");
+    assert_clean(
+        "macro_rules! m { ($n:ident) => { fn $n(a: u8) requires { a \u{2264} $n' } { a } }; }",
+    );
+}
+
+#[test]
+fn a_body_ends_where_the_brace_scan_says() {
+    // An unclosed body is reported at its brace.
+    let (_, errors) = tree("fn f() {\nfn g() {}\n");
+    assert!(errors.iter().any(|e| e.contains("never closed")), "{errors:?}");
+    // AnTT text cannot run past its body: its line comment hides the `}` that
+    // closes the body for the compiler.
+    let (_, errors) = tree("fn f() { prove! { -- }}\n}\nfn g() {}\n");
+    assert!(errors.iter().any(|e| e.contains("never closed")), "{errors:?}");
+    // A body that, read inside, ends before the brace scan's end: the rest is no
+    // part of it.
+    let (_, errors) = tree("fn f() { prove! { {- { -} 1 }; }\n\nfn g() {}\nfn h() { prove! { {- } -} 1 }; }\n");
+    assert!(errors.iter().any(|e| e.contains("end of the body")), "{errors:?}");
+    // Strings and comments hide braces from the scan, as they do for the lexer.
+    assert_clean("fn f() { let s = \"}\"; /* } */ // }\n let c = '}'; let r = r#\"}\"#; }\n");
+}
+
+#[test]
+fn an_item_in_a_body_needs_its_end() {
+    let (_, errors) = tree("fn main() {\n    struct S\n}\n");
+    assert!(errors.iter().any(|e| e.contains("no `;` or braces")), "{errors:?}");
+    assert_clean("fn main() { struct S; enum E { A } const C: u8 = 1; impl S {} use a::b; }");
+}
+
+#[test]
+fn antt_text_of_several_lines_starts_below_its_brace() {
+    let (_, errors) = tree("fn f() ensures { do a\n b };");
+    assert!(errors.iter().any(|e| e.contains("must start below")), "{errors:?}");
+    assert_clean("fn f() ensures {\n  do a\n     b\n} {}");
+    assert_clean("fn f() ensures {\r\n  a\r\n} {}");
+    assert_clean("fn f() ensures { a b } {}");
+}
+
+#[test]
+fn a_function_type_may_name_its_inputs_with_an_underscore() {
+    assert_clean("type F = fn(a: u8, _: u8);");
+    let (_, errors) = tree("type T = (a: u8,);");
+    assert!(!errors.is_empty());
+}
+
+#[test]
+fn many_items_in_one_body_are_read_in_linear_time() {
+    // Each item in a body is delimited without reading the rest of the body.
+    let items = "    struct S;\n".repeat(20_000);
+    let text = format!("fn f() {{\n{items}}}\n");
+    let started = std::time::Instant::now();
+    let (_, errors) = tree(&text);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }

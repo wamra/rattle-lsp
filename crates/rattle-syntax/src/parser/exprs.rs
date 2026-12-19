@@ -216,10 +216,7 @@ impl Parser<'_> {
     pub(crate) fn arg_list(&mut self) {
         let m = self.start();
         if self.expect(L_PAREN) {
-            self.comma_list(R_PAREN, |p| {
-                p.attrs();
-                p.expr()
-            });
+            self.comma_list(R_PAREN, |p| p.expr());
             self.expect(R_PAREN);
         }
         self.complete(m, ARG_LIST);
@@ -228,9 +225,14 @@ impl Parser<'_> {
     fn primary(&mut self, structs: bool) -> bool {
         match self.cur() {
             POUND if self.nth(1) == L_BRACK => {
-                // `#[inline] |x| ..` and other hinted expressions.
-                self.attrs();
-                self.primary(structs)
+                // `#[inline] |x| ..`: a hint stands before a closure and nothing else.
+                self.hints(true);
+                if matches!(self.cur(), PIPE | PIPE_PIPE | MOVE_KW) {
+                    self.primary(structs)
+                } else {
+                    self.error("expected an expression");
+                    false
+                }
             }
             IDENT | SELF_KW | SELF_TYPE_KW | CRATE_KW | SUPER_KW | COLON_COLON | LT | SHL => {
                 self.path_expr(structs);
@@ -384,7 +386,7 @@ impl Parser<'_> {
                 break;
             }
             let f = self.start();
-            self.attrs();
+            self.hints(false);
             match self.cur() {
                 NUMBER => self.name_ref_any(),
                 IDENT => {
@@ -422,7 +424,7 @@ impl Parser<'_> {
         } else if self.eat(PIPE) {
             self.comma_list(PIPE, |p| {
                 let param = p.start();
-                p.attrs();
+                p.hints(false);
                 let ok = p.alternative();
                 if ok && p.eat(COLON) {
                     p.type_();
@@ -567,7 +569,7 @@ impl Parser<'_> {
 
     fn match_arm(&mut self) {
         let m = self.start();
-        self.attrs();
+        self.hints(false);
         if !self.pat() {
             self.complete(m, MATCH_ARM);
             return;
@@ -618,6 +620,7 @@ impl Parser<'_> {
                 self.error("expected `}` to close the block");
                 self.leave();
                 self.complete(m, BLOCK_EXPR);
+                self.block_end = None;
                 return true;
             }
             let before = self.pos;
@@ -626,7 +629,11 @@ impl Parser<'_> {
                 self.err_bump("expected a statement");
             }
         }
-        self.expect(R_CURLY);
+        let closed = self.expect(R_CURLY);
+        self.block_end = match (closed, self.pos.checked_sub(1)) {
+            (true, Some(last)) => self.toks.get(last).map(|t| t.end),
+            _ => None,
+        };
         self.complete(m, BLOCK_EXPR);
         self.leave();
         true
@@ -638,7 +645,14 @@ impl Parser<'_> {
             self.attr();
             return;
         }
-        self.attrs();
+        self.hints(false);
+        if self.at(POUND) && self.nth(1) == L_BRACK {
+            // An attribute that is no hint belongs to an item.
+            self.attrs();
+            if !self.at_item_start() {
+                self.error("expected an item");
+            }
+        }
         match self.cur() {
             LET_KW => self.let_stmt(cp),
             SEMI => {
@@ -646,7 +660,7 @@ impl Parser<'_> {
                 self.complete(cp, EXPR_STMT);
             }
             _ if self.at_item_start() => {
-                self.item_after_attrs(cp);
+                self.item_in_body(cp);
             }
             _ => self.expr_stmt(cp),
         }

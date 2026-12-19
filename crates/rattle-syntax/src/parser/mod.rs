@@ -11,7 +11,9 @@
 //!   `ERROR` node.
 
 mod exprs;
+mod extent;
 mod items;
+mod macro_text;
 mod pats;
 mod trees;
 mod types;
@@ -59,6 +61,11 @@ pub(crate) struct Parser<'a> {
     opened: Vec<usize>,
     /// Whether the error for a node left out for its height was reported.
     reported_height: bool,
+    /// Where the innermost enclosing function body, or item in a body, ends by the
+    /// compiler's own scan. AnTT text cannot reach past it. Empty at file level.
+    limits: Vec<usize>,
+    /// Where the last block that closed ended; `None` if it did not close.
+    block_end: Option<usize>,
 }
 
 /// Where a node started; see [`Parser::start`].
@@ -69,6 +76,9 @@ pub(crate) struct Marker(Checkpoint, usize);
 pub(crate) fn parse_file(text: &str) -> (GreenNode, Vec<SyntaxError>) {
     let mut errors = Vec::new();
     let mut toks = Vec::new();
+    for range in lexer::forbidden_chars(text) {
+        errors.push(SyntaxError::new(lexer::FORBIDDEN_MESSAGE, range));
+    }
     for token in lexer::lex(text) {
         if token.kind.is_trivia() {
             if let Some(message) = token.error {
@@ -94,6 +104,8 @@ pub(crate) fn parse_file(text: &str) -> (GreenNode, Vec<SyntaxError>) {
         heights: Vec::new(),
         opened: Vec::new(),
         reported_height: false,
+        limits: Vec::new(),
+        block_end: None,
     };
     parser.builder.start_node(SOURCE_FILE.into());
     parser.opened.push(0);
@@ -111,6 +123,14 @@ pub(crate) fn parse_file(text: &str) -> (GreenNode, Vec<SyntaxError>) {
 }
 
 impl<'a> Parser<'a> {
+    // ---- extents ----
+
+    /// The end of the innermost function body, or item in a body, that holds the
+    /// current token by the compiler's own scan; the end of the text at file level.
+    pub(crate) fn limit(&self) -> usize {
+        self.limits.last().copied().unwrap_or(self.text.len())
+    }
+
     // ---- lookahead ----
 
     pub(crate) fn nth(&self, n: usize) -> SyntaxKind {

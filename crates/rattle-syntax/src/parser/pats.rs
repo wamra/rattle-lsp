@@ -248,7 +248,7 @@ impl Parser<'_> {
                 break;
             }
             let f = self.start();
-            self.attrs();
+            self.hints(false);
             if matches!(self.cur(), IDENT | NUMBER) && self.nth(1) == COLON {
                 self.name_ref_any();
                 self.bump();

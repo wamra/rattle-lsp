@@ -1,0 +1,95 @@
+SOURCE_FILE@0..107
+  USE@0..41
+    USE_KW@0..3 "use"
+    WHITESPACE@3..4 " "
+    USE_TREE@4..40
+      PATH@4..7
+        PATH_SEGMENT@4..7
+          NAME_REF@4..7
+            IDENT@4..7 "std"
+      COLON_COLON@7..9 "::"
+      USE_TREE_LIST@9..40
+        L_CURLY@9..10 "{"
+        USE_TREE@10..31
+          PATH@10..12
+            PATH_SEGMENT@10..12
+              NAME_REF@10..12
+                IDENT@10..12 "io"
+          COLON_COLON@12..14 "::"
+          USE_TREE_LIST@14..31
+            L_CURLY@14..15 "{"
+            USE_TREE@15..19
+              PATH@15..19
+                PATH_SEGMENT@15..19
+                  NAME_REF@15..19
+                    SELF_KW@15..19 "self"
+            COMMA@19..20 ","
+            WHITESPACE@20..21 " "
+            USE_TREE@21..30
+              PATH@21..25
+                PATH_SEGMENT@21..25
+                  NAME_REF@21..25
+                    IDENT@21..25 "Read"
+              WHITESPACE@25..26 " "
+              RENAME@26..30
+                AS_KW@26..28 "as"
+                WHITESPACE@28..29 " "
+                NAME@29..30
+                  IDENT@29..30 "R"
+            R_CURLY@30..31 "}"
+        COMMA@31..32 ","
+        WHITESPACE@32..33 " "
+        USE_TREE@33..39
+          PATH@33..36
+            PATH_SEGMENT@33..36
+              NAME_REF@33..36
+                IDENT@33..36 "fmt"
+          COLON_COLON@36..38 "::"
+          STAR@38..39 "*"
+        R_CURLY@39..40 "}"
+    SEMI@40..41 ";"
+  WHITESPACE@41..42 "\n"
+  GHOST_USE@42..76
+    GHOST_KW@42..47 "ghost"
+    WHITESPACE@47..48 " "
+    CONTRACT_BODY@48..75
+      L_CURLY@48..49 "{"
+      WHITESPACE@49..50 " "
+      IDENT@50..54 "from"
+      WHITESPACE@54..55 " "
+      IDENT@55..60 "specs"
+      DOT@60..61 "."
+      IDENT@61..64 "int"
+      WHITESPACE@64..65 " "
+      USE_KW@65..68 "use"
+      WHITESPACE@68..69 " "
+      IDENT@69..73 "Fits"
+      WHITESPACE@73..74 " "
+      R_CURLY@74..75 "}"
+    SEMI@75..76 ";"
+  WHITESPACE@76..77 "\n"
+  GHOST_ITEM@77..106
+    GHOST_KW@77..82 "ghost"
+    WHITESPACE@82..83 " "
+    NAME@83..88
+      IDENT@83..88 "total"
+    COLON@88..89 ":"
+    WHITESPACE@89..90 " "
+    CONTRACT_BODY@90..97
+      L_CURLY@90..91 "{"
+      WHITESPACE@91..92 " "
+      ERROR_TOKEN@92..95 "ℕ"
+      WHITESPACE@95..96 " "
+      R_CURLY@96..97 "}"
+    WHITESPACE@97..98 " "
+    EQ@98..99 "="
+    WHITESPACE@99..100 " "
+    CONTRACT_BODY@100..105
+      L_CURLY@100..101 "{"
+      WHITESPACE@101..102 " "
+      NUMBER@102..103 "0"
+      WHITESPACE@103..104 " "
+      R_CURLY@104..105 "}"
+    SEMI@105..106 ";"
+  WHITESPACE@106..107 "\n"
+errors:

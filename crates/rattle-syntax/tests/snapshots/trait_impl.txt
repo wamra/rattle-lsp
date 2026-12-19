@@ -1,0 +1,131 @@
+SOURCE_FILE@0..140
+  TRAIT@0..49
+    TRAIT_KW@0..5 "trait"
+    WHITESPACE@5..6 " "
+    NAME@6..11
+      IDENT@6..11 "Shape"
+    WHITESPACE@11..12 " "
+    ASSOC_ITEM_LIST@12..49
+      L_CURLY@12..13 "{"
+      WHITESPACE@13..14 " "
+      TYPE_ALIAS@14..24
+        TYPE_KW@14..18 "type"
+        WHITESPACE@18..19 " "
+        NAME@19..23
+          IDENT@19..23 "Unit"
+        SEMI@23..24 ";"
+      WHITESPACE@24..25 " "
+      FN@25..47
+        FN_KW@25..27 "fn"
+        WHITESPACE@27..28 " "
+        NAME@28..32
+          IDENT@28..32 "area"
+        PARAM_LIST@32..39
+          L_PAREN@32..33 "("
+          SELF_PARAM@33..38
+            AMP@33..34 "&"
+            NAME@34..38
+              SELF_KW@34..38 "self"
+          R_PAREN@38..39 ")"
+        WHITESPACE@39..40 " "
+        RET_TYPE@40..46
+          ARROW@40..42 "->"
+          WHITESPACE@42..43 " "
+          PATH_TYPE@43..46
+            PATH@43..46
+              PATH_SEGMENT@43..46
+                NAME_REF@43..46
+                  IDENT@43..46 "u32"
+        SEMI@46..47 ";"
+      WHITESPACE@47..48 " "
+      R_CURLY@48..49 "}"
+  WHITESPACE@49..50 "\n"
+  IMPL@50..139
+    IMPL_KW@50..54 "impl"
+    WHITESPACE@54..55 " "
+    PATH_TYPE@55..60
+      PATH@55..60
+        PATH_SEGMENT@55..60
+          NAME_REF@55..60
+            IDENT@55..60 "Shape"
+    WHITESPACE@60..61 " "
+    FOR_KW@61..64 "for"
+    WHITESPACE@64..65 " "
+    PATH_TYPE@65..71
+      PATH@65..71
+        PATH_SEGMENT@65..71
+          NAME_REF@65..71
+            IDENT@65..71 "Square"
+    WHITESPACE@71..72 " "
+    ASSOC_ITEM_LIST@72..139
+      L_CURLY@72..73 "{"
+      WHITESPACE@73..74 " "
+      TYPE_ALIAS@74..89
+        TYPE_KW@74..78 "type"
+        WHITESPACE@78..79 " "
+        NAME@79..83
+          IDENT@79..83 "Unit"
+        WHITESPACE@83..84 " "
+        EQ@84..85 "="
+        WHITESPACE@85..86 " "
+        PATH_TYPE@86..88
+          PATH@86..88
+            PATH_SEGMENT@86..88
+              NAME_REF@86..88
+                IDENT@86..88 "u8"
+        SEMI@88..89 ";"
+      WHITESPACE@89..90 " "
+      FN@90..137
+        FN_KW@90..92 "fn"
+        WHITESPACE@92..93 " "
+        NAME@93..97
+          IDENT@93..97 "area"
+        PARAM_LIST@97..104
+          L_PAREN@97..98 "("
+          SELF_PARAM@98..103
+            AMP@98..99 "&"
+            NAME@99..103
+              SELF_KW@99..103 "self"
+          R_PAREN@103..104 ")"
+        WHITESPACE@104..105 " "
+        RET_TYPE@105..111
+          ARROW@105..107 "->"
+          WHITESPACE@107..108 " "
+          PATH_TYPE@108..111
+            PATH@108..111
+              PATH_SEGMENT@108..111
+                NAME_REF@108..111
+                  IDENT@108..111 "u32"
+        WHITESPACE@111..112 " "
+        BLOCK_EXPR@112..137
+          L_CURLY@112..113 "{"
+          WHITESPACE@113..114 " "
+          EXPR_STMT@114..135
+            BIN_EXPR@114..135
+              FIELD_EXPR@114..123
+                PATH_EXPR@114..118
+                  PATH@114..118
+                    PATH_SEGMENT@114..118
+                      NAME_REF@114..118
+                        SELF_KW@114..118 "self"
+                DOT@118..119 "."
+                NAME_REF@119..123
+                  IDENT@119..123 "side"
+              WHITESPACE@123..124 " "
+              STAR@124..125 "*"
+              WHITESPACE@125..126 " "
+              FIELD_EXPR@126..135
+                PATH_EXPR@126..130
+                  PATH@126..130
+                    PATH_SEGMENT@126..130
+                      NAME_REF@126..130
+                        SELF_KW@126..130 "self"
+                DOT@130..131 "."
+                NAME_REF@131..135
+                  IDENT@131..135 "side"
+          WHITESPACE@135..136 " "
+          R_CURLY@136..137 "}"
+      WHITESPACE@137..138 " "
+      R_CURLY@138..139 "}"
+  WHITESPACE@139..140 "\n"
+errors:

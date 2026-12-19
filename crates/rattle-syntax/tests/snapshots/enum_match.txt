@@ -1,0 +1,229 @@
+SOURCE_FILE@0..164
+  ENUM@0..49
+    ENUM_KW@0..4 "enum"
+    WHITESPACE@4..5 " "
+    NAME@5..7
+      IDENT@5..7 "Op"
+    WHITESPACE@7..8 " "
+    VARIANT_LIST@8..49
+      L_CURLY@8..9 "{"
+      WHITESPACE@9..10 " "
+      VARIANT@10..13
+        NAME@10..13
+          IDENT@10..13 "Add"
+      COMMA@13..14 ","
+      WHITESPACE@14..15 " "
+      VARIANT@15..23
+        NAME@15..18
+          IDENT@15..18 "Neg"
+        TUPLE_FIELD_LIST@18..23
+          L_PAREN@18..19 "("
+          TUPLE_FIELD@19..22
+            PATH_TYPE@19..22
+              PATH@19..22
+                PATH_SEGMENT@19..22
+                  NAME_REF@19..22
+                    IDENT@19..22 "i32"
+          R_PAREN@22..23 ")"
+      COMMA@23..24 ","
+      WHITESPACE@24..25 " "
+      VARIANT@25..47
+        NAME@25..28
+          IDENT@25..28 "Mul"
+        WHITESPACE@28..29 " "
+        RECORD_FIELD_LIST@29..47
+          L_CURLY@29..30 "{"
+          WHITESPACE@30..31 " "
+          RECORD_FIELD@31..37
+            NAME@31..32
+              IDENT@31..32 "a"
+            COLON@32..33 ":"
+            WHITESPACE@33..34 " "
+            PATH_TYPE@34..37
+              PATH@34..37
+                PATH_SEGMENT@34..37
+                  NAME_REF@34..37
+                    IDENT@34..37 "i32"
+          COMMA@37..38 ","
+          WHITESPACE@38..39 " "
+          RECORD_FIELD@39..45
+            NAME@39..40
+              IDENT@39..40 "b"
+            COLON@40..41 ":"
+            WHITESPACE@41..42 " "
+            PATH_TYPE@42..45
+              PATH@42..45
+                PATH_SEGMENT@42..45
+                  NAME_REF@42..45
+                    IDENT@42..45 "i32"
+          WHITESPACE@45..46 " "
+          R_CURLY@46..47 "}"
+      WHITESPACE@47..48 " "
+      R_CURLY@48..49 "}"
+  WHITESPACE@49..50 "\n"
+  FN@50..163
+    FN_KW@50..52 "fn"
+    WHITESPACE@52..53 " "
+    NAME@53..56
+      IDENT@53..56 "run"
+    PARAM_LIST@56..64
+      L_PAREN@56..57 "("
+      PARAM@57..63
+        IDENT_PAT@57..59
+          NAME@57..59
+            IDENT@57..59 "op"
+        COLON@59..60 ":"
+        WHITESPACE@60..61 " "
+        PATH_TYPE@61..63
+          PATH@61..63
+            PATH_SEGMENT@61..63
+              NAME_REF@61..63
+                IDENT@61..63 "Op"
+      R_PAREN@63..64 ")"
+    WHITESPACE@64..65 " "
+    RET_TYPE@65..71
+      ARROW@65..67 "->"
+      WHITESPACE@67..68 " "
+      PATH_TYPE@68..71
+        PATH@68..71
+          PATH_SEGMENT@68..71
+            NAME_REF@68..71
+              IDENT@68..71 "i32"
+    WHITESPACE@71..72 " "
+    BLOCK_EXPR@72..163
+      L_CURLY@72..73 "{"
+      WHITESPACE@73..74 " "
+      EXPR_STMT@74..161
+        MATCH_EXPR@74..161
+          MATCH_KW@74..79 "match"
+          WHITESPACE@79..80 " "
+          PATH_EXPR@80..82
+            PATH@80..82
+              PATH_SEGMENT@80..82
+                NAME_REF@80..82
+                  IDENT@80..82 "op"
+          WHITESPACE@82..83 " "
+          MATCH_ARM_LIST@83..161
+            L_CURLY@83..84 "{"
+            WHITESPACE@84..85 " "
+            MATCH_ARM@85..98
+              PATH_PAT@85..92
+                PATH@85..92
+                  PATH@85..87
+                    PATH_SEGMENT@85..87
+                      NAME_REF@85..87
+                        IDENT@85..87 "Op"
+                  COLON_COLON@87..89 "::"
+                  PATH_SEGMENT@89..92
+                    NAME_REF@89..92
+                      IDENT@89..92 "Add"
+              WHITESPACE@92..93 " "
+              FAT_ARROW@93..95 "=>"
+              WHITESPACE@95..96 " "
+              LITERAL@96..97
+                NUMBER@96..97 "0"
+              COMMA@97..98 ","
+            WHITESPACE@98..99 " "
+            MATCH_ARM@99..125
+              TUPLE_STRUCT_PAT@99..109
+                PATH@99..106
+                  PATH@99..101
+                    PATH_SEGMENT@99..101
+                      NAME_REF@99..101
+                        IDENT@99..101 "Op"
+                  COLON_COLON@101..103 "::"
+                  PATH_SEGMENT@103..106
+                    NAME_REF@103..106
+                      IDENT@103..106 "Neg"
+                L_PAREN@106..107 "("
+                IDENT_PAT@107..108
+                  NAME@107..108
+                    IDENT@107..108 "x"
+                R_PAREN@108..109 ")"
+              WHITESPACE@109..110 " "
+              MATCH_GUARD@110..118
+                IF_KW@110..112 "if"
+                WHITESPACE@112..113 " "
+                BIN_EXPR@113..118
+                  PATH_EXPR@113..114
+                    PATH@113..114
+                      PATH_SEGMENT@113..114
+                        NAME_REF@113..114
+                          IDENT@113..114 "x"
+                  WHITESPACE@114..115 " "
+                  GT@115..116 ">"
+                  WHITESPACE@116..117 " "
+                  LITERAL@117..118
+                    NUMBER@117..118 "0"
+              WHITESPACE@118..119 " "
+              FAT_ARROW@119..121 "=>"
+              WHITESPACE@121..122 " "
+              PREFIX_EXPR@122..124
+                MINUS@122..123 "-"
+                PATH_EXPR@123..124
+                  PATH@123..124
+                    PATH_SEGMENT@123..124
+                      NAME_REF@123..124
+                        IDENT@123..124 "x"
+              COMMA@124..125 ","
+            WHITESPACE@125..126 " "
+            MATCH_ARM@126..152
+              RECORD_PAT@126..142
+                PATH@126..133
+                  PATH@126..128
+                    PATH_SEGMENT@126..128
+                      NAME_REF@126..128
+                        IDENT@126..128 "Op"
+                  COLON_COLON@128..130 "::"
+                  PATH_SEGMENT@130..133
+                    NAME_REF@130..133
+                      IDENT@130..133 "Mul"
+                WHITESPACE@133..134 " "
+                RECORD_PAT_FIELD_LIST@134..142
+                  L_CURLY@134..135 "{"
+                  WHITESPACE@135..136 " "
+                  RECORD_PAT_FIELD@136..137
+                    IDENT_PAT@136..137
+                      NAME@136..137
+                        IDENT@136..137 "a"
+                  COMMA@137..138 ","
+                  WHITESPACE@138..139 " "
+                  RECORD_PAT_FIELD@139..140
+                    IDENT_PAT@139..140
+                      NAME@139..140
+                        IDENT@139..140 "b"
+                  WHITESPACE@140..141 " "
+                  R_CURLY@141..142 "}"
+              WHITESPACE@142..143 " "
+              FAT_ARROW@143..145 "=>"
+              WHITESPACE@145..146 " "
+              BIN_EXPR@146..151
+                PATH_EXPR@146..147
+                  PATH@146..147
+                    PATH_SEGMENT@146..147
+                      NAME_REF@146..147
+                        IDENT@146..147 "a"
+                WHITESPACE@147..148 " "
+                STAR@148..149 "*"
+                WHITESPACE@149..150 " "
+                PATH_EXPR@150..151
+                  PATH@150..151
+                    PATH_SEGMENT@150..151
+                      NAME_REF@150..151
+                        IDENT@150..151 "b"
+              COMMA@151..152 ","
+            WHITESPACE@152..153 " "
+            MATCH_ARM@153..159
+              WILDCARD_PAT@153..154
+                UNDERSCORE@153..154 "_"
+              WHITESPACE@154..155 " "
+              FAT_ARROW@155..157 "=>"
+              WHITESPACE@157..158 " "
+              LITERAL@158..159
+                NUMBER@158..159 "1"
+            WHITESPACE@159..160 " "
+            R_CURLY@160..161 "}"
+      WHITESPACE@161..162 " "
+      R_CURLY@162..163 "}"
+  WHITESPACE@163..164 "\n"
+errors:

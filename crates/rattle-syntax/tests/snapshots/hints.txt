@@ -1,0 +1,126 @@
+SOURCE_FILE@0..117
+  FN@0..116
+    FN_KW@0..2 "fn"
+    WHITESPACE@2..3 " "
+    NAME@3..4
+      IDENT@3..4 "f"
+    PARAM_LIST@4..11
+      L_PAREN@4..5 "("
+      PARAM@5..10
+        IDENT_PAT@5..6
+          NAME@5..6
+            IDENT@5..6 "n"
+        COLON@6..7 ":"
+        WHITESPACE@7..8 " "
+        PATH_TYPE@8..10
+          PATH@8..10
+            PATH_SEGMENT@8..10
+              NAME_REF@8..10
+                IDENT@8..10 "u8"
+      R_PAREN@10..11 ")"
+    WHITESPACE@11..12 " "
+    RET_TYPE@12..17
+      ARROW@12..14 "->"
+      WHITESPACE@14..15 " "
+      PATH_TYPE@15..17
+        PATH@15..17
+          PATH_SEGMENT@15..17
+            NAME_REF@15..17
+              IDENT@15..17 "u8"
+    WHITESPACE@17..18 " "
+    BLOCK_EXPR@18..116
+      L_CURLY@18..19 "{"
+      WHITESPACE@19..20 " "
+      LET_STMT@20..56
+        LET_KW@20..23 "let"
+        WHITESPACE@23..24 " "
+        IDENT_PAT@24..25
+          NAME@24..25
+            IDENT@24..25 "s"
+        WHITESPACE@25..26 " "
+        EQ@26..27 "="
+        WHITESPACE@27..28 " "
+        RECORD_EXPR@28..55
+          PATH@28..29
+            PATH_SEGMENT@28..29
+              NAME_REF@28..29
+                IDENT@28..29 "S"
+          WHITESPACE@29..30 " "
+          RECORD_EXPR_FIELD_LIST@30..55
+            L_CURLY@30..31 "{"
+            WHITESPACE@31..32 " "
+            RECORD_EXPR_FIELD@32..53
+              ATTR@32..48
+                POUND@32..33 "#"
+                L_BRACK@33..34 "["
+                PATH@34..39
+                  PATH_SEGMENT@34..39
+                    NAME_REF@34..39
+                      IDENT@34..39 "allow"
+                TOKEN_TREE@39..47
+                  L_PAREN@39..40 "("
+                  IDENT@40..46 "unused"
+                  R_PAREN@46..47 ")"
+                R_BRACK@47..48 "]"
+              WHITESPACE@48..49 " "
+              NAME_REF@49..50
+                IDENT@49..50 "a"
+              COLON@50..51 ":"
+              WHITESPACE@51..52 " "
+              LITERAL@52..53
+                NUMBER@52..53 "1"
+            WHITESPACE@53..54 " "
+            R_CURLY@54..55 "}"
+        SEMI@55..56 ";"
+      WHITESPACE@56..57 " "
+      EXPR_STMT@57..114
+        MATCH_EXPR@57..114
+          MATCH_KW@57..62 "match"
+          WHITESPACE@62..63 " "
+          PATH_EXPR@63..64
+            PATH@63..64
+              PATH_SEGMENT@63..64
+                NAME_REF@63..64
+                  IDENT@63..64 "n"
+          WHITESPACE@64..65 " "
+          MATCH_ARM_LIST@65..114
+            L_CURLY@65..66 "{"
+            WHITESPACE@66..67 " "
+            MATCH_ARM@67..105
+              ATTR@67..97
+                POUND@67..68 "#"
+                L_BRACK@68..69 "["
+                PATH@69..74
+                  PATH_SEGMENT@69..74
+                    NAME_REF@69..74
+                      IDENT@69..74 "allow"
+                TOKEN_TREE@74..96
+                  L_PAREN@74..75 "("
+                  IDENT@75..95 "unreachable_patterns"
+                  R_PAREN@95..96 ")"
+                R_BRACK@96..97 "]"
+              WHITESPACE@97..98 " "
+              LITERAL_PAT@98..99
+                LITERAL@98..99
+                  NUMBER@98..99 "1"
+              WHITESPACE@99..100 " "
+              FAT_ARROW@100..102 "=>"
+              WHITESPACE@102..103 " "
+              LITERAL@103..104
+                NUMBER@103..104 "1"
+              COMMA@104..105 ","
+            WHITESPACE@105..106 " "
+            MATCH_ARM@106..112
+              WILDCARD_PAT@106..107
+                UNDERSCORE@106..107 "_"
+              WHITESPACE@107..108 " "
+              FAT_ARROW@108..110 "=>"
+              WHITESPACE@110..111 " "
+              LITERAL@111..112
+                NUMBER@111..112 "0"
+            WHITESPACE@112..113 " "
+            R_CURLY@113..114 "}"
+      WHITESPACE@114..115 " "
+      R_CURLY@115..116 "}"
+  WHITESPACE@116..117 "\n"
+errors:

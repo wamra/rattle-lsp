@@ -1,0 +1,115 @@
+SOURCE_FILE@0..101
+  FN@0..22
+    FN_KW@0..2 "fn"
+    WHITESPACE@2..3 " "
+    NAME@3..8
+      IDENT@3..8 "first"
+    PARAM_LIST@8..10
+      L_PAREN@8..9 "("
+      R_PAREN@9..10 ")"
+    WHITESPACE@10..11 " "
+    RET_TYPE@11..16
+      ARROW@11..13 "->"
+      WHITESPACE@13..14 " "
+      PATH_TYPE@14..16
+        PATH@14..16
+          PATH_SEGMENT@14..16
+            NAME_REF@14..16
+              IDENT@14..16 "u8"
+    WHITESPACE@16..17 " "
+    BLOCK_EXPR@17..22
+      L_CURLY@17..18 "{"
+      WHITESPACE@18..19 " "
+      EXPR_STMT@19..20
+        LITERAL@19..20
+          NUMBER@19..20 "1"
+      WHITESPACE@20..21 " "
+      R_CURLY@21..22 "}"
+  WHITESPACE@22..23 "\n"
+  STRUCT@23..44
+    STRUCT_KW@23..29 "struct"
+    WHITESPACE@29..30 " "
+    NAME@30..35
+      IDENT@30..35 "Point"
+    WHITESPACE@35..36 " "
+    RECORD_FIELD_LIST@36..44
+      L_CURLY@36..37 "{"
+      WHITESPACE@37..38 " "
+      RECORD_FIELD@38..42
+        NAME@38..39
+          IDENT@38..39 "x"
+        WHITESPACE@39..40 " "
+        PATH_TYPE@40..42
+          PATH@40..42
+            PATH_SEGMENT@40..42
+              NAME_REF@40..42
+                IDENT@40..42 "u8"
+      WHITESPACE@42..43 " "
+      R_CURLY@43..44 "}"
+  WHITESPACE@44..45 "\n"
+  FN@45..77
+    FN_KW@45..47 "fn"
+    WHITESPACE@47..48 " "
+    NAME@48..54
+      IDENT@48..54 "second"
+    PARAM_LIST@54..56
+      L_PAREN@54..55 "("
+      R_PAREN@55..56 ")"
+    WHITESPACE@56..57 " "
+    RET_TYPE@57..62
+      ARROW@57..59 "->"
+      WHITESPACE@59..60 " "
+      PATH_TYPE@60..62
+        PATH@60..62
+          PATH_SEGMENT@60..62
+            NAME_REF@60..62
+              IDENT@60..62 "u8"
+    WHITESPACE@62..63 " "
+    BLOCK_EXPR@63..77
+      L_CURLY@63..64 "{"
+      WHITESPACE@64..65 " "
+      LET_STMT@65..73
+        LET_KW@65..68 "let"
+        WHITESPACE@68..69 " "
+        EQ@69..70 "="
+        WHITESPACE@70..71 " "
+        LITERAL@71..72
+          NUMBER@71..72 "2"
+        SEMI@72..73 ";"
+      WHITESPACE@73..74 " "
+      EXPR_STMT@74..75
+        LITERAL@74..75
+          NUMBER@74..75 "2"
+      WHITESPACE@75..76 " "
+      R_CURLY@76..77 "}"
+  WHITESPACE@77..78 "\n"
+  FN@78..100
+    FN_KW@78..80 "fn"
+    WHITESPACE@80..81 " "
+    NAME@81..86
+      IDENT@81..86 "third"
+    PARAM_LIST@86..88
+      L_PAREN@86..87 "("
+      R_PAREN@87..88 ")"
+    WHITESPACE@88..89 " "
+    RET_TYPE@89..94
+      ARROW@89..91 "->"
+      WHITESPACE@91..92 " "
+      PATH_TYPE@92..94
+        PATH@92..94
+          PATH_SEGMENT@92..94
+            NAME_REF@92..94
+              IDENT@92..94 "u8"
+    WHITESPACE@94..95 " "
+    BLOCK_EXPR@95..100
+      L_CURLY@95..96 "{"
+      WHITESPACE@96..97 " "
+      EXPR_STMT@97..98
+        LITERAL@97..98
+          NUMBER@97..98 "3"
+      WHITESPACE@98..99 " "
+      R_CURLY@99..100 "}"
+  WHITESPACE@100..101 "\n"
+errors:
+  40..42 expected `:`
+  69..70 expected a pattern

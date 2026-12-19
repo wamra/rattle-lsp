@@ -56,6 +56,84 @@ fn to_size(offset: usize) -> TextSize {
     TextSize::from(u32::try_from(offset).unwrap_or(u32::MAX))
 }
 
+/// The length of the comment, string, character or raw string that starts at `at`,
+/// or 1, as the compiler's brace scan steps over it (`unit_len` in
+/// `specs/Tokens.antt`). An unclosed comment or raw string takes the rest of the text.
+pub(crate) fn unit_len(bytes: &[u8], at: usize) -> usize {
+    let rest = bytes.len().saturating_sub(at).max(1);
+    let mut lexer = Lexer {
+        bytes,
+        pos: at,
+        end: bytes.len(),
+    };
+    match bytes.get(at).copied() {
+        Some(b'/') => match bytes.get(at + 1).copied() {
+            Some(b'/') => bytes
+                .get(at..)
+                .and_then(|tail| tail.iter().position(|&b| b == b'\n'))
+                .unwrap_or(rest),
+            Some(b'*') => lexer.block_comment_end(at).map_or(rest, |end| end - at),
+            _ => 1,
+        },
+        Some(b'"' | b'\'') => {
+            lexer.quoted(at);
+            lexer.pos.saturating_sub(at).max(1)
+        }
+        Some(b'r') => match lexer.raw_start(at) {
+            Some((after, hashes)) => lexer
+                .raw_end(after + hashes, hashes)
+                .map_or(rest, |end| end - at),
+            None => 1,
+        },
+        _ => 1,
+    }
+}
+
+/// The message for a character that a file may not hold.
+pub(crate) const FORBIDDEN_MESSAGE: &str = "a source file can't hold this character";
+
+/// The ranges of the characters that a file may not hold anywhere, comments and
+/// strings included (`specs/Characters.antt`): the ASCII controls except a tab, a
+/// line feed and a carriage return before a line feed, the C1 controls, and the
+/// invisible formatting and direction characters that could make a contract look
+/// unlike how it parses.
+pub(crate) fn forbidden_chars(text: &str) -> Vec<TextRange> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let first = bytes.get(i).copied().unwrap_or(0);
+        let second = bytes.get(i + 1).copied().unwrap_or(0);
+        let third = bytes.get(i + 2).copied().unwrap_or(0);
+        let len = if first < 0x20 || first == 0x7f {
+            let layout = first == b'\t' || first == b'\n' || (first == b'\r' && second == b'\n');
+            if layout {
+                0
+            } else {
+                1
+            }
+        } else if first == 0xc2 && (0x80..=0x9f).contains(&second)
+            || first == 0xd8 && second == 0x9c
+        {
+            2
+        } else if first == 0xe2
+            && (second == 0x80 && ((0x8b..=0x8f).contains(&third) || (0xa8..=0xae).contains(&third))
+                || second == 0x81 && (0xa6..=0xa9).contains(&third))
+        {
+            3
+        } else {
+            0
+        };
+        if len > 0 {
+            found.push(TextRange::new(to_size(i), to_size(i + len)));
+            i += len;
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
 struct Lexer<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -137,13 +215,13 @@ impl Lexer<'_> {
                 return (kind, None);
             }
             self.pos = start + 1;
-            return (ERROR_TOKEN, Some("unexpected character"));
+            return (ERROR_TOKEN, Some("no token starts with this character"));
         }
         // A run of non-ASCII bytes is one token, so no token splits a character.
         while self.pos < self.end && self.at(self.pos) >= 0x80 {
             self.pos += 1;
         }
-        (ERROR_TOKEN, Some("unexpected character"))
+        (ERROR_TOKEN, Some("no token starts with this character"))
     }
 
     /// The index past the `*/` that closes the nested comment at `start`.
@@ -233,7 +311,7 @@ impl Lexer<'_> {
             return (LIFETIME, None);
         }
         self.pos = start + 1;
-        (ERROR_TOKEN, Some("unexpected character"))
+        (ERROR_TOKEN, Some("no token starts with this character"))
     }
 
     /// The index of the first unescaped `quote` from `from` on.

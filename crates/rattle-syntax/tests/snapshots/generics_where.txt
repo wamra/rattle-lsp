@@ -1,0 +1,146 @@
+SOURCE_FILE@0..109
+  FN@0..108
+    FN_KW@0..2 "fn"
+    WHITESPACE@2..3 " "
+    NAME@3..7
+      IDENT@3..7 "pair"
+    GENERIC_PARAM_LIST@7..41
+      LT@7..8 "<"
+      LIFETIME_PARAM@8..10
+        LIFETIME@8..10 "'a"
+      COMMA@10..11 ","
+      WHITESPACE@11..12 " "
+      TYPE_PARAM@12..24
+        NAME@12..13
+          IDENT@12..13 "T"
+        COLON@13..14 ":"
+        WHITESPACE@14..15 " "
+        TYPE_BOUND_LIST@15..24
+          TYPE_BOUND@15..19
+            PATH@15..19
+              PATH_SEGMENT@15..19
+                NAME_REF@15..19
+                  IDENT@15..19 "Copy"
+          WHITESPACE@19..20 " "
+          PLUS@20..21 "+"
+          WHITESPACE@21..22 " "
+          TYPE_BOUND@22..24
+            LIFETIME@22..24 "'a"
+      COMMA@24..25 ","
+      WHITESPACE@25..26 " "
+      CONST_PARAM@26..40
+        CONST_KW@26..31 "const"
+        WHITESPACE@31..32 " "
+        NAME@32..33
+          IDENT@32..33 "N"
+        COLON@33..34 ":"
+        WHITESPACE@34..35 " "
+        PATH_TYPE@35..40
+          PATH@35..40
+            PATH_SEGMENT@35..40
+              NAME_REF@35..40
+                IDENT@35..40 "usize"
+      GT@40..41 ">"
+    PARAM_LIST@41..56
+      L_PAREN@41..42 "("
+      PARAM@42..55
+        IDENT_PAT@42..43
+          NAME@42..43
+            IDENT@42..43 "a"
+        COLON@43..44 ":"
+        WHITESPACE@44..45 " "
+        REF_TYPE@45..55
+          AMP@45..46 "&"
+          LIFETIME@46..48 "'a"
+          WHITESPACE@48..49 " "
+          ARRAY_TYPE@49..55
+            L_BRACK@49..50 "["
+            PATH_TYPE@50..51
+              PATH@50..51
+                PATH_SEGMENT@50..51
+                  NAME_REF@50..51
+                    IDENT@50..51 "T"
+            SEMI@51..52 ";"
+            WHITESPACE@52..53 " "
+            PATH_EXPR@53..54
+              PATH@53..54
+                PATH_SEGMENT@53..54
+                  NAME_REF@53..54
+                    IDENT@53..54 "N"
+            R_BRACK@54..55 "]"
+      R_PAREN@55..56 ")"
+    WHITESPACE@56..57 " "
+    RET_TYPE@57..66
+      ARROW@57..59 "->"
+      WHITESPACE@59..60 " "
+      TUPLE_TYPE@60..66
+        L_PAREN@60..61 "("
+        PATH_TYPE@61..62
+          PATH@61..62
+            PATH_SEGMENT@61..62
+              NAME_REF@61..62
+                IDENT@61..62 "T"
+        COMMA@62..63 ","
+        WHITESPACE@63..64 " "
+        PATH_TYPE@64..65
+          PATH@64..65
+            PATH_SEGMENT@64..65
+              NAME_REF@64..65
+                IDENT@64..65 "T"
+        R_PAREN@65..66 ")"
+    WHITESPACE@66..67 " "
+    WHERE_CLAUSE@67..83
+      WHERE_KW@67..72 "where"
+      WHITESPACE@72..73 " "
+      WHERE_PRED@73..83
+        PATH_TYPE@73..74
+          PATH@73..74
+            PATH_SEGMENT@73..74
+              NAME_REF@73..74
+                IDENT@73..74 "T"
+        COLON@74..75 ":"
+        WHITESPACE@75..76 " "
+        TYPE_BOUND_LIST@76..83
+          TYPE_BOUND@76..83
+            PATH@76..83
+              PATH_SEGMENT@76..83
+                NAME_REF@76..83
+                  IDENT@76..83 "Default"
+    WHITESPACE@83..84 " "
+    BLOCK_EXPR@84..108
+      L_CURLY@84..85 "{"
+      WHITESPACE@85..86 " "
+      EXPR_STMT@86..106
+        TUPLE_EXPR@86..106
+          L_PAREN@86..87 "("
+          INDEX_EXPR@87..91
+            PATH_EXPR@87..88
+              PATH@87..88
+                PATH_SEGMENT@87..88
+                  NAME_REF@87..88
+                    IDENT@87..88 "a"
+            L_BRACK@88..89 "["
+            LITERAL@89..90
+              NUMBER@89..90 "0"
+            R_BRACK@90..91 "]"
+          COMMA@91..92 ","
+          WHITESPACE@92..93 " "
+          CALL_EXPR@93..105
+            PATH_EXPR@93..103
+              PATH@93..103
+                PATH@93..94
+                  PATH_SEGMENT@93..94
+                    NAME_REF@93..94
+                      IDENT@93..94 "T"
+                COLON_COLON@94..96 "::"
+                PATH_SEGMENT@96..103
+                  NAME_REF@96..103
+                    IDENT@96..103 "default"
+            ARG_LIST@103..105
+              L_PAREN@103..104 "("
+              R_PAREN@104..105 ")"
+          R_PAREN@105..106 ")"
+      WHITESPACE@106..107 " "
+      R_CURLY@107..108 "}"
+  WHITESPACE@108..109 "\n"
+errors:

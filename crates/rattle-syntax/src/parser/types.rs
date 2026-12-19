@@ -304,7 +304,8 @@ impl Parser<'_> {
             self.comma_list(R_PAREN, |p| {
                 let m = p.start();
                 if matches!(p.cur(), IDENT | UNDERSCORE) && p.nth(1) == COLON {
-                    p.name("a name");
+                    // `_` is a name here, as it is for a constant.
+                    p.value_name();
                     p.bump();
                 }
                 let ok = p.type_();

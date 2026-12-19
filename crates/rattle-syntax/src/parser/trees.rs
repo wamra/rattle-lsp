@@ -1,5 +1,6 @@
 //! Token trees, attributes, contract clauses and AnTT text.
 
+use super::macro_text::Finder;
 use super::types::PathMode;
 use super::Parser;
 use super::to_size;
@@ -13,24 +14,43 @@ const MAX_TREE_DEPTH: usize = 256;
 impl Parser<'_> {
     /// A balanced `( .. )`, `[ .. ]` or `{ .. }` as a `TOKEN_TREE`, with nested
     /// trees as nodes. Any closer closes the innermost opener, as the compiler's
-    /// own scan does. Tokens inside are not checked.
+    /// own scan does. A macro reads the tokens inside, so text that is no token is
+    /// reported (a `$` and a `~` are tokens to a macro, and AnTT text is not read as
+    /// tokens at all); how they fit together is not checked.
     pub(crate) fn token_tree(&mut self) {
         if !matches!(self.cur(), L_PAREN | L_BRACK | L_CURLY) {
             self.error("expected `(`, `[` or `{`");
             return;
         }
         self.open_node(TOKEN_TREE);
-        self.bump();
-        let mut open = 1usize;
+        let mut finder = Finder::new();
+        // The tokens that start before this offset are AnTT text.
+        let mut text_end = 0usize;
+        let mut open = 0usize;
         let mut flat = 0usize;
-        while open > 0 {
-            match self.cur() {
-                EOF => {
-                    self.error("unclosed delimiter");
-                    break;
+        loop {
+            let Some(tok) = self.toks.get(self.pos).copied() else {
+                self.error("unclosed delimiter");
+                break;
+            };
+            let spelling = self.text.get(tok.start..tok.end).unwrap_or("");
+            let inside_text = tok.start < text_end;
+            if !inside_text {
+                if tok.kind == L_CURLY && finder.at_text() {
+                    let all = self.text.as_bytes();
+                    let bounded = all.get(..self.limit()).unwrap_or(all);
+                    text_end = antt_end(bounded, tok.start).unwrap_or(0);
+                    finder.pass_text();
+                } else {
+                    finder.pass(tok.kind, spelling);
                 }
+            }
+            match tok.kind {
                 L_PAREN | L_BRACK | L_CURLY => {
-                    if open >= MAX_TREE_DEPTH {
+                    if open == 0 {
+                        // The tree's own opener.
+                        open = 1;
+                    } else if open >= MAX_TREE_DEPTH {
                         flat += 1;
                     } else {
                         self.open_node(TOKEN_TREE);
@@ -45,13 +65,31 @@ impl Parser<'_> {
                     } else {
                         self.close_node();
                         open -= 1;
+                        if open == 0 {
+                            return;
+                        }
                     }
                 }
-                _ => self.bump(),
+                _ => {
+                    if !inside_text && !matches!(spelling, "$" | "~") {
+                        self.token_error();
+                    }
+                    self.bump();
+                }
             }
         }
         for _ in 0..open {
             self.close_node();
+        }
+    }
+
+    /// Reports the current token if it is text that is no token.
+    fn token_error(&mut self) {
+        let Some(tok) = self.toks.get(self.pos).copied() else {
+            return;
+        };
+        if let Some(message) = tok.msg {
+            self.error_at(TextRange::new(to_size(tok.start), to_size(tok.end)), message);
         }
     }
 
@@ -61,6 +99,58 @@ impl Parser<'_> {
     }
 
     // ---- attributes ----
+
+    /// Hints: the attributes that say nothing of what a program means, such as
+    /// `#[allow(unused)]`. Where no other attribute may stand (before a statement, a
+    /// match arm, a parameter, a field of a literal or of a pattern, a closure), the
+    /// grammar reads these and no others (`specs/Hints.antt`). A hint that is
+    /// followed by a quoted token is not one, since that token may be a prefix
+    /// that the lexer does not know (`#[allow(a)] 'x' => ..`).
+    pub(crate) fn hints(&mut self, is_closure: bool) {
+        while self.at(POUND) && self.hint_end(is_closure).is_some() {
+            self.attr();
+        }
+    }
+
+    /// The index, relative to the current token, past the hint that starts here.
+    fn hint_end(&self, is_closure: bool) -> Option<usize> {
+        let bracket = if self.nth(1) == BANG { 2 } else { 1 };
+        if self.nth(bracket) != L_BRACK {
+            return None;
+        }
+        let name = bracket + 1;
+        let word = self.nth_text(name);
+        let tool = matches!(word, "clippy" | "diagnostic" | "rattlefmt")
+            && self.nth(name + 1) == COLON_COLON;
+        let lint = matches!(word, "allow" | "deny" | "expect" | "forbid" | "warn");
+        let plain = self.nth(name + 1) != COLON_COLON
+            && (lint || word == "doc" || (is_closure && matches!(word, "cold" | "inline")));
+        if !(tool || plain) {
+            return None;
+        }
+        let mut i = name;
+        loop {
+            if self.at_stray(i) {
+                return None;
+            }
+            if self.nth(i) == R_BRACK {
+                return Some(i + 1);
+            }
+            i += 1;
+        }
+    }
+
+    /// A hint holds none of these, so it can't hide code or a contract.
+    fn at_stray(&self, i: usize) -> bool {
+        let kind = self.nth(i);
+        let delimiter = matches!(kind, EOF | ERROR_TOKEN | L_BRACK | L_CURLY | R_CURLY | POUND);
+        let prefix = matches!(self.nth(i + 1), STRING | CHAR)
+            && !matches!(kind, EQ | L_PAREN | COMMA);
+        let word = self.nth_text(i);
+        let real = matches!(word, "derive" | "global_allocator" | "test");
+        let mark = matches!(word, "never_panics" | "partial" | "total" | "unconfined");
+        delimiter || prefix || real || mark
+    }
 
     /// Outer attributes: `#[..]`.
     pub(crate) fn attrs(&mut self) {
@@ -157,7 +247,9 @@ impl Parser<'_> {
             return;
         };
         let m = self.start();
-        match antt_end(self.text.as_bytes(), open.start) {
+        let limit = self.limit();
+        let bounded = self.text.as_bytes().get(..limit).unwrap_or(self.text.as_bytes());
+        match antt_end(bounded, open.start) {
             None => {
                 // AnTT text that never ends: report it at its brace, and read as far
                 // as Rattle's own braces go so that the rest of the file survives.
@@ -166,6 +258,16 @@ impl Parser<'_> {
                 self.skip_group();
             }
             Some(end) => {
+                // Text of several lines starts below its brace, which keeps its columns.
+                let after = self.text.as_bytes().get(open.start + 1).copied();
+                let inner = self.text.as_bytes().get(open.start..end).unwrap_or(&[]);
+                if !matches!(after, Some(b'\n' | b'\r')) && inner.contains(&b'\n') {
+                    let range = TextRange::new(to_size(open.start), to_size(open.end));
+                    self.error_at(
+                        range,
+                        "antt text of several lines must start below its `{`",
+                    );
+                }
                 let target = self.align_close(end);
                 while self.pos < target {
                     self.bump();
