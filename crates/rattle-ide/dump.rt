@@ -1,0 +1,12 @@
+/// doc one
+/// doc two
+#[derive(Debug)]
+pub fn f() {}
+// plain
+mod outer { /// inner doc
+ fn g() {} }
+#[path = "x/y.rs"]
+mod p;
+macro_rules! m { () => {} }
+extern "C" { fn ext(); }
+struct T(u8);

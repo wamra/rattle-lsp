@@ -76,11 +76,71 @@ pub struct Symbol {
     pub children: Vec<Symbol>,
 }
 
+impl SymbolKind {
+    /// A stable name, used to carry the kind through a protocol round trip.
+    pub fn name(self) -> &'static str {
+        match self {
+            SymbolKind::Module => "module",
+            SymbolKind::Struct => "struct",
+            SymbolKind::Enum => "enum",
+            SymbolKind::Variant => "variant",
+            SymbolKind::Trait => "trait",
+            SymbolKind::Impl => "impl",
+            SymbolKind::Function => "function",
+            SymbolKind::Method => "method",
+            SymbolKind::Field => "field",
+            SymbolKind::Const => "const",
+            SymbolKind::Static => "static",
+            SymbolKind::TypeAlias => "type_alias",
+            SymbolKind::Variable => "variable",
+            SymbolKind::Parameter => "parameter",
+            SymbolKind::Macro => "macro",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<SymbolKind> {
+        const ALL: [SymbolKind; 15] = [
+            SymbolKind::Module,
+            SymbolKind::Struct,
+            SymbolKind::Enum,
+            SymbolKind::Variant,
+            SymbolKind::Trait,
+            SymbolKind::Impl,
+            SymbolKind::Function,
+            SymbolKind::Method,
+            SymbolKind::Field,
+            SymbolKind::Const,
+            SymbolKind::Static,
+            SymbolKind::TypeAlias,
+            SymbolKind::Variable,
+            SymbolKind::Parameter,
+            SymbolKind::Macro,
+        ];
+        ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
 /// A byte range in a file identified by URI (the file need not be open).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Location {
     pub uri: Uri,
     pub range: ByteRange,
+}
+
+/// A reference and how sure the analysis is that it refers to the symbol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefHit {
+    pub location: Location,
+    /// The use is matched by name only, because the type it is used on is not known.
+    pub candidate: bool,
+}
+
+/// The optional capabilities an analysis implements. The server advertises
+/// and routes exactly these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Features {
+    pub workspace_symbols: bool,
+    pub call_hierarchy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +149,7 @@ pub struct HoverInfo {
     pub range: Option<ByteRange>,
 }
 
-/// A workspace-wide symbol search hit (not wired into the server yet).
+/// A workspace-wide symbol search hit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceSymbol {
     pub name: String,
@@ -98,7 +158,7 @@ pub struct WorkspaceSymbol {
     pub location: Location,
 }
 
-/// A call hierarchy node (not wired into the server yet).
+/// A call hierarchy node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallItem {
     pub name: String,
@@ -181,6 +241,20 @@ pub trait Analysis: Send {
     fn references(&self, uri: &Uri, offset: u32, include_decl: bool) -> Vec<Location>;
     fn hover(&self, uri: &Uri, offset: u32) -> Option<HoverInfo>;
 
+    /// The optional capabilities this analysis implements.
+    fn features(&self) -> Features {
+        Features::default()
+    }
+
+    /// Like [`Analysis::references`], with each hit marked as exact or a
+    /// candidate. The default reports every hit as exact.
+    fn references_ranked(&self, uri: &Uri, offset: u32, include_decl: bool) -> Vec<RefHit> {
+        self.references(uri, offset, include_decl)
+            .into_iter()
+            .map(|location| RefHit { location, candidate: false })
+            .collect()
+    }
+
     /// Text of any file this analysis knows, open or not. The server falls
     /// back to this to convert locations in files that are not open.
     fn text(&self, _uri: &Uri) -> Option<Arc<str>> {
@@ -254,5 +328,17 @@ mod tests {
         assert_eq!(a.prepare_rename(&uri, 0), Err(RenameRefusal::NotSupported));
         assert_eq!(a.rename(&uri, 0, "n"), Err(RenameRefusal::NotSupported));
         assert!(RenameRefusal::Conflict("x".into()).message().contains("x"));
+    }
+
+    #[test]
+    fn kinds_round_trip_by_name_and_defaults_are_conservative() {
+        for name in ["module", "struct", "enum", "variant", "trait", "impl", "function", "method", "field", "const", "static", "type_alias", "variable", "parameter", "macro"] {
+            assert_eq!(SymbolKind::from_name(name).map(SymbolKind::name), Some(name));
+        }
+        assert_eq!(SymbolKind::from_name("nope"), None);
+        let uri = Uri::from_str("file:///a.rt").unwrap();
+        let a = NullAnalysis;
+        assert_eq!(a.features(), Features::default());
+        assert!(a.references_ranked(&uri, 0, true).is_empty());
     }
 }

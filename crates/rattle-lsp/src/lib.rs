@@ -4,10 +4,12 @@
 
 pub mod analysis;
 pub mod documents;
+pub mod ide;
 pub mod line_index;
 pub mod paths;
 pub mod server;
 pub mod workspace;
 
 pub use analysis::{Analysis, NullAnalysis};
+pub use ide::IdeAnalysis;
 pub use server::{run, Server, ServerError};

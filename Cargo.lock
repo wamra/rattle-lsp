@@ -107,11 +107,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rattle-ide"
+version = "0.1.0"
+dependencies = [
+ "rattle-syntax",
+ "rowan",
+]
+
+[[package]]
 name = "rattle-lsp"
 version = "0.1.0"
 dependencies = [
  "lsp-server",
  "lsp-types",
+ "rattle-ide",
  "serde",
  "serde_json",
 ]

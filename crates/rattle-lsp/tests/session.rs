@@ -166,8 +166,12 @@ impl Client {
     }
 
     fn start_with(fake: Fake) -> Client {
+        Client::start_boxed(Box::new(fake))
+    }
+
+    fn start_boxed(analysis: Box<dyn Analysis>) -> Client {
         let (server_side, client_side) = Connection::memory();
-        let server = std::thread::spawn(move || run(server_side, Box::new(fake)));
+        let server = std::thread::spawn(move || run(server_side, analysis));
         Client { conn: client_side, server: Some(server), next_id: 1, notifications: vec![] }
     }
 
@@ -489,4 +493,228 @@ fn disconnect_without_exit_is_an_error() {
     let Client { conn, server, .. } = c;
     drop(conn);
     assert!(server.unwrap().join().unwrap().is_err());
+}
+
+// ---- the real analysis over a temp workspace ----
+
+mod workspace_session {
+    use super::*;
+    use rattle_lsp::paths::path_to_uri;
+    use rattle_lsp::IdeAnalysis;
+
+    const LIB: &str = "pub mod shapes;
+
+/// Twice the number.
+pub fn double(x: u32) -> u32
+    requires { x > 0 }
+{
+    x + x
+}
+";
+    const SHAPES: &str = "pub struct Point {
+    pub x: u32,
+}
+
+impl Point {
+    pub fn new(x: u32) -> Point {
+        Point { x }
+    }
+}
+";
+    const MAIN: &str = "use base::double;
+use base::shapes::Point;
+
+fn main() -> u32 {
+    let p = Point::new(3);
+    helper(double(p.x))
+}
+
+fn helper(v: u32) -> u32 {
+    double(v)
+}
+";
+
+    struct Temp(PathBuf);
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write(root: &std::path::Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    /// The LSP position of the `n`th occurrence of `needle` (ASCII text).
+    fn at(text: &str, needle: &str, n: usize) -> Value {
+        let off = text.match_indices(needle).nth(n).unwrap().0;
+        let line = text[..off].matches('\n').count();
+        let col = off - text[..off].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        json!({"line": line, "character": col})
+    }
+
+    fn file_uri(root: &std::path::Path, rel: &str) -> String {
+        path_to_uri(&root.join(rel)).unwrap().as_str().to_owned()
+    }
+
+    #[test]
+    fn two_crates_end_to_end() {
+        let root = std::env::temp_dir().join(format!("rattle-lsp-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _cleanup = Temp(root.clone());
+        write(&root, "MODULE.bazel", "module(name = \"w\")\n");
+        write(&root, "lib/base/BUILD.bazel", "rattle_library(name = \"base\")\n");
+        write(&root, "lib/base/src/lib.rt", LIB);
+        write(&root, "lib/base/src/shapes.rt", SHAPES);
+        write(&root, "app/BUILD.bazel", "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n");
+        write(&root, "app/src/main.rt", MAIN);
+
+        let analysis = IdeAnalysis::new();
+        let ide = analysis.ide().clone();
+        let mut c = Client::start_boxed(Box::new(analysis));
+        let mut params = init_params(None);
+        params["workspaceFolders"] = json!([{"uri": file_uri(&root, ""), "name": "w"}]);
+        let r = c.initialize(params);
+        let caps = &r["capabilities"];
+        assert_eq!(caps["workspaceSymbolProvider"], true);
+        assert_eq!(caps["callHierarchyProvider"], true);
+        assert_eq!(caps["definitionProvider"], true);
+        assert!(ide.wait_until_complete(Duration::from_secs(30)), "indexing did not finish");
+
+        let main_uri = file_uri(&root, "app/src/main.rt");
+        let lib_uri = file_uri(&root, "lib/base/src/lib.rt");
+        let shapes_uri = file_uri(&root, "lib/base/src/shapes.rt");
+        c.open(&main_uri, MAIN, 1);
+        assert_eq!(c.diagnostics(&main_uri)["diagnostics"], json!([]));
+        c.open(&lib_uri, LIB, 1);
+        let _ = c.diagnostics(&lib_uri);
+
+        // Definition across crates: `double` in main.rt -> lib.rt, a file that is open.
+        let at_double = at(MAIN, "double", 1);
+        let def = c.ok(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": main_uri}, "position": at_double}),
+        );
+        let def = def.as_array().unwrap();
+        assert_eq!(def.len(), 1);
+        assert_eq!(def[0]["uri"], lib_uri);
+        assert_eq!(def[0]["range"]["start"], at(LIB, "double", 0));
+
+        // Definition into a file that is not open: `Point::new` -> shapes.rt.
+        let def = c.ok(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": main_uri}, "position": at(MAIN, "new", 0)}),
+        );
+        assert_eq!(def[0]["uri"], shapes_uri);
+        assert_eq!(def[0]["range"]["start"], at(SHAPES, "new", 0));
+
+        // References of `double`: the declaration and three uses in main.rt.
+        let refs = c.ok(
+            "textDocument/references",
+            json!({"textDocument": {"uri": lib_uri}, "position": at(LIB, "double", 0), "context": {"includeDeclaration": true}}),
+        );
+        let refs = refs.as_array().unwrap();
+        assert_eq!(refs.iter().filter(|r| r["uri"] == main_uri).count(), 3, "{refs:?}");
+        assert_eq!(refs.iter().filter(|r| r["uri"] == lib_uri).count(), 1);
+
+        // Hover shows the contract clause verbatim.
+        let h = c.ok(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": main_uri}, "position": at_double}),
+        );
+        let md = h["contents"]["value"].as_str().unwrap();
+        assert!(md.contains("pub fn double(x: u32) -> u32"), "{md}");
+        assert!(md.contains("requires { x > 0 }"), "{md}");
+        assert!(md.contains("Twice the number."), "{md}");
+
+        // Workspace symbols are fuzzy and reach files that are not open.
+        let syms = c.ok("workspace/symbol", json!({"query": "dbl"}));
+        let syms = syms.as_array().unwrap();
+        assert!(syms.iter().any(|s| s["name"] == "double" && s["location"]["uri"] == lib_uri), "{syms:?}");
+        let syms = c.ok("workspace/symbol", json!({"query": "Point"}));
+        assert_eq!(syms[0]["name"], "Point");
+        assert_eq!(syms[0]["location"]["uri"], shapes_uri);
+
+        // Document symbols come back nested.
+        c.open(&shapes_uri, SHAPES, 1);
+        let _ = c.diagnostics(&shapes_uri);
+        let ds = c.ok("textDocument/documentSymbol", json!({"textDocument": {"uri": shapes_uri}}));
+        let point = ds.as_array().unwrap().iter().find(|s| s["name"] == "Point").unwrap();
+        assert_eq!(point["children"][0]["name"], "x");
+
+        // Call hierarchy: callers of `double`, then what `main` calls.
+        let items = c.ok(
+            "textDocument/prepareCallHierarchy",
+            json!({"textDocument": {"uri": lib_uri}, "position": at(LIB, "double", 0)}),
+        );
+        let item = items[0].clone();
+        assert_eq!(item["name"], "double");
+        let incoming = c.ok("callHierarchy/incomingCalls", json!({"item": item}));
+        let incoming = incoming.as_array().unwrap();
+        let names: Vec<&str> = incoming.iter().map(|i| i["from"]["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"main") && names.contains(&"helper"), "{names:?}");
+        let helper = incoming.iter().find(|i| i["from"]["name"] == "helper").unwrap();
+        assert_eq!(helper["fromRanges"][0]["start"], at(MAIN, "double(v)", 0));
+
+        let items = c.ok(
+            "textDocument/prepareCallHierarchy",
+            json!({"textDocument": {"uri": main_uri}, "position": at(MAIN, "main", 0)}),
+        );
+        let outgoing = c.ok("callHierarchy/outgoingCalls", json!({"item": items[0]}));
+        let names: Vec<&str> = outgoing.as_array().unwrap().iter().map(|i| i["to"]["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"helper") && names.contains(&"double"), "{names:?}");
+
+        // An item without the data the server put there is a parameter error.
+        let mut bad = items[0].clone();
+        bad.as_object_mut().unwrap().remove("data");
+        assert_eq!(c.err_code("callHierarchy/incomingCalls", json!({"item": bad})), -32602);
+
+        // Editing a buffer is seen by the next query, and syntax errors are reported.
+        c.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": main_uri, "version": 2}, "contentChanges": [{"text": "fn main( {"}]}),
+        );
+        let d = c.diagnostics(&main_uri);
+        assert!(!d["diagnostics"].as_array().unwrap().is_empty());
+
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn a_session_without_a_workspace_still_works() {
+        let analysis = IdeAnalysis::new();
+        let mut c = Client::start_boxed(Box::new(analysis));
+        c.initialize(init_params(None));
+        let root = std::env::temp_dir().join(format!("rattle-lsp-lone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _cleanup = Temp(root.clone());
+        write(&root, "one.rt", "fn a() {}\nfn b() { a(); }\n");
+        let uri = file_uri(&root, "one.rt");
+        c.open(&uri, "fn a() {}\nfn b() { a(); }\n", 1);
+        let _ = c.diagnostics(&uri);
+        let def = c.ok(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 9}}),
+        );
+        assert_eq!(def[0]["range"]["start"], json!({"line": 0, "character": 3}));
+        c.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn optional_methods_are_not_routed_unless_advertised() {
+    // The fake analysis implements neither, so the methods do not exist.
+    let mut c = Client::start();
+    let r = c.initialize(init_params(None));
+    assert!(r["capabilities"].get("workspaceSymbolProvider").is_none());
+    assert!(r["capabilities"].get("callHierarchyProvider").is_none());
+    assert_eq!(c.err_code("workspace/symbol", json!({"query": "x"})), -32601);
+    assert_eq!(
+        c.err_code("textDocument/prepareCallHierarchy", json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 0}})),
+        -32601
+    );
+    c.shutdown().unwrap();
 }

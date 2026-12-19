@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use lsp_server::Connection;
-use rattle_lsp::{run, NullAnalysis};
+use rattle_lsp::{run, IdeAnalysis};
 
 const HELP: &str = "rattle-lsp: language server for Rattle (.rt)
 
@@ -13,7 +13,7 @@ USAGE:
 
 fn serve() -> ExitCode {
     let (connection, io_threads) = Connection::stdio();
-    let result = run(connection, Box::new(NullAnalysis));
+    let result = run(connection, Box::new(IdeAnalysis::new()));
     let io_result = io_threads.join();
     match (result, io_result) {
         (Ok(()), Ok(())) => ExitCode::SUCCESS,

@@ -8,17 +8,20 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse,
-    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-    HoverProviderCapability, InitializeParams, MarkupContent, MarkupKind, NumberOrString, OneOf,
-    PublishDiagnosticsParams, ReferenceParams, SaveOptions, ServerCapabilities,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    CallHierarchyIncomingCall, CallHierarchyIncomingCallsParams, CallHierarchyItem,
+    CallHierarchyOutgoingCall, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
+    CallHierarchyServerCapability, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams,
+    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents,
+    HoverParams, HoverProviderCapability, InitializeParams, MarkupContent, MarkupKind,
+    NumberOrString, OneOf, PublishDiagnosticsParams, ReferenceParams, SaveOptions,
+    ServerCapabilities, SymbolInformation, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Uri, WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::analysis::{self, Analysis};
+use crate::analysis::{self, Analysis, Features};
 use crate::documents::Documents;
 use crate::line_index::{LineIndex, PositionEncoding};
 use crate::workspace::{Folder, Workspace};
@@ -80,8 +83,14 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-/// Capabilities that match exactly what the server wires up.
+/// Capabilities of the always-on features.
 pub fn capabilities(encoding: PositionEncoding) -> ServerCapabilities {
+    capabilities_for(encoding, &Features::default())
+}
+
+/// Capabilities that match exactly what the server wires up for an analysis
+/// that implements `features`.
+pub fn capabilities_for(encoding: PositionEncoding, features: &Features) -> ServerCapabilities {
     ServerCapabilities {
         position_encoding: Some(encoding.kind()),
         text_document_sync: Some(TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
@@ -95,6 +104,10 @@ pub fn capabilities(encoding: PositionEncoding) -> ServerCapabilities {
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
+        workspace_symbol_provider: features.workspace_symbols.then_some(OneOf::Left(true)),
+        call_hierarchy_provider: features
+            .call_hierarchy
+            .then_some(CallHierarchyServerCapability::Simple(true)),
         ..ServerCapabilities::default()
     }
 }
@@ -102,6 +115,7 @@ pub fn capabilities(encoding: PositionEncoding) -> ServerCapabilities {
 pub struct Server {
     connection: Connection,
     analysis: Box<dyn Analysis>,
+    features: Features,
     documents: Documents,
     workspace: Workspace,
     encoding: PositionEncoding,
@@ -156,8 +170,9 @@ impl Server {
             log("analysis panicked in set_workspace_roots");
         }
 
+        let features = analysis.features();
         let result = serde_json::json!({
-            "capabilities": capabilities(encoding),
+            "capabilities": capabilities_for(encoding, &features),
             "serverInfo": { "name": "rattle-lsp", "version": env!("CARGO_PKG_VERSION") },
         });
         connection
@@ -168,6 +183,7 @@ impl Server {
         Ok(Server {
             connection,
             analysis,
+            features,
             documents: Documents::new(encoding),
             workspace,
             encoding,
@@ -248,6 +264,18 @@ impl Server {
             "textDocument/definition" => self.definition(parse(params)?),
             "textDocument/references" => self.references(parse(params)?),
             "textDocument/hover" => self.hover(parse(params)?),
+            "workspace/symbol" if self.features.workspace_symbols => {
+                self.workspace_symbol(parse(params)?)
+            }
+            "textDocument/prepareCallHierarchy" if self.features.call_hierarchy => {
+                self.prepare_call_hierarchy(parse(params)?)
+            }
+            "callHierarchy/incomingCalls" if self.features.call_hierarchy => {
+                self.incoming_calls(parse(params)?)
+            }
+            "callHierarchy/outgoingCalls" if self.features.call_hierarchy => {
+                self.outgoing_calls(parse(params)?)
+            }
             _ => Err(HandlerError::new(
                 ErrorCode::MethodNotFound,
                 format!("method not found: {method}"),
@@ -368,8 +396,86 @@ impl Server {
             return to_json(Vec::<lsp_types::Location>::new());
         };
         let offset = doc.index.offset(pos.position);
-        let locations = self.analysis.references(&uri, offset, p.context.include_declaration);
+        // Exact uses first, then the ones matched by name only.
+        let mut hits = self.analysis.references_ranked(&uri, offset, p.context.include_declaration);
+        hits.sort_by_key(|h| h.candidate);
+        let locations: Vec<analysis::Location> = hits.into_iter().map(|h| h.location).collect();
         to_json(self.resolver().locations(&locations))
+    }
+
+    #[allow(deprecated)]
+    fn workspace_symbol(&self, p: WorkspaceSymbolParams) -> HandlerResult {
+        let mut resolver = self.resolver();
+        let symbols: Vec<SymbolInformation> = self
+            .analysis
+            .workspace_symbols(&p.query)
+            .iter()
+            .filter_map(|s| {
+                Some(SymbolInformation {
+                    name: s.name.clone(),
+                    kind: convert_kind(s.kind),
+                    tags: None,
+                    deprecated: None,
+                    location: resolver.location(&s.location)?,
+                    container_name: s.container.clone(),
+                })
+            })
+            .collect();
+        to_json(WorkspaceSymbolResponse::Flat(symbols))
+    }
+
+    fn prepare_call_hierarchy(&self, p: CallHierarchyPrepareParams) -> HandlerResult {
+        let pos = p.text_document_position_params;
+        let uri = pos.text_document.uri;
+        let Some(doc) = self.documents.get(&uri) else {
+            return Ok(Value::Null);
+        };
+        let offset = doc.index.offset(pos.position);
+        let mut resolver = self.resolver();
+        let items: Vec<CallHierarchyItem> = self
+            .analysis
+            .prepare_call_hierarchy(&uri, offset)
+            .iter()
+            .filter_map(|i| convert_call_item(i, &mut resolver))
+            .collect();
+        if items.is_empty() {
+            Ok(Value::Null)
+        } else {
+            to_json(items)
+        }
+    }
+
+    fn incoming_calls(&self, p: CallHierarchyIncomingCallsParams) -> HandlerResult {
+        let item = parse_call_item(&p.item)?;
+        let mut resolver = self.resolver();
+        let calls: Vec<CallHierarchyIncomingCall> = self
+            .analysis
+            .incoming_calls(&item)
+            .iter()
+            .filter_map(|e| {
+                let from = convert_call_item(&e.item, &mut resolver)?;
+                let from_ranges = call_site_ranges(&e.call_sites, &e.item.uri, &mut resolver);
+                Some(CallHierarchyIncomingCall { from, from_ranges })
+            })
+            .collect();
+        to_json(calls)
+    }
+
+    fn outgoing_calls(&self, p: CallHierarchyOutgoingCallsParams) -> HandlerResult {
+        let item = parse_call_item(&p.item)?;
+        let mut resolver = self.resolver();
+        let calls: Vec<CallHierarchyOutgoingCall> = self
+            .analysis
+            .outgoing_calls(&item)
+            .iter()
+            .filter_map(|e| {
+                let to = convert_call_item(&e.item, &mut resolver)?;
+                // The call sites are in the caller, which is the item asked about.
+                let from_ranges = call_site_ranges(&e.call_sites, &item.uri, &mut resolver);
+                Some(CallHierarchyOutgoingCall { to, from_ranges })
+            })
+            .collect();
+        to_json(calls)
     }
 
     fn hover(&self, p: HoverParams) -> HandlerResult {
@@ -494,5 +600,59 @@ fn convert_symbol(s: &analysis::Symbol, index: &LineIndex) -> DocumentSymbol {
         range: index.range(s.range),
         selection_range: index.range(s.selection_range),
         children: if children.is_empty() { None } else { Some(children) },
+    }
+}
+
+fn convert_call_item(item: &analysis::CallItem, resolver: &mut Resolver<'_>) -> Option<CallHierarchyItem> {
+    let index = resolver.index(&item.uri)?;
+    Some(CallHierarchyItem {
+        name: item.name.clone(),
+        kind: convert_kind(item.kind),
+        tags: None,
+        detail: item.detail.clone(),
+        uri: item.uri.clone(),
+        range: index.range(item.range),
+        selection_range: index.range(item.selection_range),
+        // The analysis item, so the follow-up request needs no conversion back.
+        data: Some(serde_json::json!({
+            "kind": item.kind.name(),
+            "range": [item.range.start, item.range.end],
+            "selection": [item.selection_range.start, item.selection_range.end],
+        })),
+    })
+}
+
+fn parse_call_item(item: &CallHierarchyItem) -> Result<analysis::CallItem, HandlerError> {
+    let bad = || HandlerError::new(ErrorCode::InvalidParams, "call hierarchy item has no valid data");
+    let data = item.data.as_ref().ok_or_else(bad)?;
+    let pair = |key: &str| -> Option<analysis::ByteRange> {
+        let a = data.get(key)?.as_array()?;
+        let s = u32::try_from(a.first()?.as_u64()?).ok()?;
+        let e = u32::try_from(a.get(1)?.as_u64()?).ok()?;
+        Some(analysis::ByteRange::new(s, e))
+    };
+    let kind = data
+        .get("kind")
+        .and_then(Value::as_str)
+        .and_then(analysis::SymbolKind::from_name)
+        .ok_or_else(bad)?;
+    Ok(analysis::CallItem {
+        name: item.name.clone(),
+        kind,
+        detail: item.detail.clone(),
+        uri: item.uri.clone(),
+        range: pair("range").ok_or_else(bad)?,
+        selection_range: pair("selection").ok_or_else(bad)?,
+    })
+}
+
+fn call_site_ranges(
+    sites: &[analysis::ByteRange],
+    uri: &Uri,
+    resolver: &mut Resolver<'_>,
+) -> Vec<lsp_types::Range> {
+    match resolver.index(uri) {
+        Some(index) => sites.iter().map(|r| index.range(*r)).collect(),
+        None => Vec::new(),
     }
 }
