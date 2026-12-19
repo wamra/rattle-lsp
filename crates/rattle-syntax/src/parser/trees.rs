@@ -1,0 +1,344 @@
+//! Token trees, attributes, contract clauses and AnTT text.
+
+use super::types::PathMode;
+use super::Parser;
+use super::to_size;
+use crate::lexer;
+use rowan::TextRange;
+use crate::syntax_kind::SyntaxKind::*;
+
+/// Brackets nest as nodes only this deep; deeper ones are plain tokens.
+const MAX_TREE_DEPTH: usize = 256;
+
+impl Parser<'_> {
+    /// A balanced `( .. )`, `[ .. ]` or `{ .. }` as a `TOKEN_TREE`, with nested
+    /// trees as nodes. Any closer closes the innermost opener, as the compiler's
+    /// own scan does. Tokens inside are not checked.
+    pub(crate) fn token_tree(&mut self) {
+        if !matches!(self.cur(), L_PAREN | L_BRACK | L_CURLY) {
+            self.error("expected `(`, `[` or `{`");
+            return;
+        }
+        self.open_node(TOKEN_TREE);
+        self.bump();
+        let mut open = 1usize;
+        let mut flat = 0usize;
+        while open > 0 {
+            match self.cur() {
+                EOF => {
+                    self.error("unclosed delimiter");
+                    break;
+                }
+                L_PAREN | L_BRACK | L_CURLY => {
+                    if open >= MAX_TREE_DEPTH {
+                        flat += 1;
+                    } else {
+                        self.open_node(TOKEN_TREE);
+                        open += 1;
+                    }
+                    self.bump();
+                }
+                R_PAREN | R_BRACK | R_CURLY => {
+                    self.bump();
+                    if flat > 0 {
+                        flat -= 1;
+                    } else {
+                        self.close_node();
+                        open -= 1;
+                    }
+                }
+                _ => self.bump(),
+            }
+        }
+        for _ in 0..open {
+            self.close_node();
+        }
+    }
+
+    /// The group after the `!` of a macro call.
+    pub(crate) fn macro_group(&mut self) {
+        self.token_tree();
+    }
+
+    // ---- attributes ----
+
+    /// Outer attributes: `#[..]`.
+    pub(crate) fn attrs(&mut self) {
+        while self.at(POUND) && self.nth(1) == L_BRACK {
+            self.attr();
+        }
+    }
+
+    /// `#[..]` or `#![..]`. The tokens inside are a path and either `= expr` or a
+    /// token tree.
+    pub(crate) fn attr(&mut self) {
+        let m = self.start();
+        self.bump();
+        self.eat(BANG);
+        if !self.eat(L_BRACK) {
+            self.error("expected `[`");
+            self.complete(m, ATTR);
+            return;
+        }
+        if self.at(UNSAFE_KW) && self.nth(1) == L_PAREN {
+            self.bump();
+            self.token_tree();
+        } else if self.at_path_start() && !self.at(LT) {
+            self.path(PathMode::Expr);
+            if self.eat(EQ) {
+                self.expr();
+            } else if matches!(self.cur(), L_PAREN | L_BRACK | L_CURLY) {
+                self.token_tree();
+            }
+        }
+        if !self.at(R_BRACK) {
+            self.error("expected `]`");
+            let e = self.start();
+            let before = self.pos;
+            while !self.at(R_BRACK) && !self.at_eof() && !matches!(self.cur(), SEMI | R_CURLY) {
+                if matches!(self.cur(), L_PAREN | L_BRACK | L_CURLY) {
+                    self.skip_group();
+                } else {
+                    self.bump();
+                }
+            }
+            if self.pos > before {
+                self.complete(e, ERROR);
+            }
+        }
+        self.eat(R_BRACK);
+        self.complete(m, ATTR);
+    }
+
+    // ---- contract clauses ----
+
+    /// `requires { .. }`, `ensures name { .. }`, `requires* { .. }`,
+    /// `ghost x: { .. }`, `for "isa" { .. }`, `always io { .. }`, ...
+    pub(crate) fn contract_clause(&mut self) {
+        let m = self.start();
+        match self.cur() {
+            GHOST_KW => {
+                self.bump();
+                self.name("a name");
+                self.expect(COLON);
+            }
+            FOR_KW => {
+                self.bump();
+                self.eat(STRING);
+            }
+            _ => {
+                self.bump();
+                self.eat(STAR);
+                if self.at(IDENT) {
+                    self.name("a name");
+                }
+            }
+        }
+        self.antt_body();
+        self.complete(m, CONTRACT_CLAUSE);
+    }
+
+    /// Zero or more contract clauses.
+    pub(crate) fn contract_clauses(&mut self) {
+        while self.at_clause() {
+            self.contract_clause();
+        }
+    }
+
+    /// A `{ .. }` of AnTT text as a `CONTRACT_BODY` holding its tokens. Where it
+    /// ends is decided by AnTT's own rules (comments `--` and `{- -}`, strings and
+    /// escaped names hide braces), not by Rattle's.
+    pub(crate) fn antt_body(&mut self) {
+        if !self.at(L_CURLY) {
+            self.error("expected `{`");
+            return;
+        }
+        let Some(open) = self.toks.get(self.pos).copied() else {
+            return;
+        };
+        let m = self.start();
+        match antt_end(self.text.as_bytes(), open.start) {
+            None => {
+                // AnTT text that never ends: report it at its brace, and read as far
+                // as Rattle's own braces go so that the rest of the file survives.
+                let range = TextRange::new(to_size(open.start), to_size(open.end));
+                self.error_at(range, "this brace is never closed");
+                self.skip_group();
+            }
+            Some(end) => {
+                let target = self.align_close(end);
+                while self.pos < target {
+                    self.bump();
+                }
+                self.bump();
+            }
+        }
+        self.complete(m, CONTRACT_BODY);
+    }
+
+    /// Makes the `}` at `end - 1` a token of its own, re-lexing around it if the
+    /// Rattle lexer read across it. Returns its index.
+    fn align_close(&mut self, end: usize) -> usize {
+        let close = end - 1;
+        let tail = self.toks.get(self.pos..).unwrap_or(&[]);
+        let j = self.pos + tail.partition_point(|t| t.end <= close);
+        let aligned = self
+            .toks
+            .get(j)
+            .is_some_and(|t| t.start == close && t.end == end && t.kind == R_CURLY);
+        if aligned {
+            return j;
+        }
+        let from = j
+            .checked_sub(1)
+            .and_then(|i| self.toks.get(i))
+            .map_or(close, |t| t.end)
+            .min(close);
+        self.toks.truncate(j);
+        let mut inside = lexer::lex_range(self.text, from, close);
+        let after = lexer::lex_range(self.text, end, self.text.len());
+        let to_tok = |t: lexer::Token| super::Tok {
+            kind: t.kind,
+            start: usize::from(t.range.start()),
+            end: usize::from(t.range.end()),
+            msg: t.error,
+        };
+        inside.retain(|t| !t.kind.is_trivia());
+        self.toks.extend(inside.into_iter().map(to_tok));
+        let at = self.toks.len();
+        self.toks.push(super::Tok {
+            kind: R_CURLY,
+            start: close,
+            end,
+            msg: None,
+        });
+        self.toks
+            .extend(after.into_iter().filter(|t| !t.kind.is_trivia()).map(to_tok));
+        at
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Gap,
+    Word,
+    Block(u32),
+    Line,
+    Str,
+    Escaped,
+}
+
+/// The index past the `}` that closes the `{` at `open`, following
+/// `specs/AnttText.antt`.
+pub(crate) fn antt_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let get = |i: usize| bytes.get(i).copied().unwrap_or(0);
+    let mut mode = Mode::Gap;
+    let mut depth = 1usize;
+    let mut ignored = 0usize;
+    let mut i = open + 1;
+    while i < bytes.len() {
+        if ignored > 0 {
+            ignored -= 1;
+            i += 1;
+            continue;
+        }
+        let (first, second, third) = (get(i), get(i + 1), get(i + 2));
+        let code = matches!(mode, Mode::Gap | Mode::Word);
+        let opens = code && first == b'{' && second != b'-';
+        let closes = code && first == b'}';
+        let (next, skip) = antt_step(mode, first, second, third, literal_len(&get, i));
+        if opens {
+            depth += 1;
+        } else if closes {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+        mode = next;
+        ignored = skip;
+        i += 1;
+    }
+    None
+}
+
+fn step_in_word(first: u8, second: u8, third: u8) -> (Mode, usize) {
+    if first == b'{' && second == b'-' {
+        (Mode::Block(0), 1)
+    } else if first == b'"' {
+        (Mode::Str, 0)
+    } else if first == 0xc2 && second == 0xab {
+        (Mode::Escaped, 1)
+    } else if first == 0xe2 && second == 0xa6 && (third == 0x83 || third == 0x84) {
+        (Mode::Gap, 2)
+    } else if first == b'.' && second == b'b' && third == 0x27 {
+        (Mode::Word, 0)
+    } else if b" \n(){}.;,@".contains(&first) {
+        (Mode::Gap, 0)
+    } else {
+        (Mode::Word, 0)
+    }
+}
+
+fn antt_step(mode: Mode, first: u8, second: u8, third: u8, literal: usize) -> (Mode, usize) {
+    match mode {
+        Mode::Gap => {
+            if first == b'-' && second == b'-' {
+                (Mode::Line, 0)
+            } else if literal != 0 {
+                (Mode::Word, literal)
+            } else {
+                step_in_word(first, second, third)
+            }
+        }
+        Mode::Word => step_in_word(first, second, third),
+        Mode::Block(outer) => {
+            if first == b'{' && second == b'-' {
+                (Mode::Block(outer + 1), 1)
+            } else if first == b'-' && second == b'}' {
+                (if outer == 0 { Mode::Gap } else { Mode::Block(outer - 1) }, 1)
+            } else {
+                (Mode::Block(outer), 0)
+            }
+        }
+        Mode::Line => (if first == b'\n' { Mode::Gap } else { Mode::Line }, 0),
+        Mode::Str => {
+            if first == b'\n' || first == b'"' {
+                (Mode::Gap, 0)
+            } else {
+                (Mode::Str, usize::from(first == b'\\' && second != b'\n'))
+            }
+        }
+        Mode::Escaped => {
+            if first == b'\n' {
+                (Mode::Gap, 0)
+            } else if first == 0xc2 && second == 0xbb {
+                (Mode::Gap, 1)
+            } else {
+                (Mode::Escaped, 0)
+            }
+        }
+    }
+}
+
+/// How many bytes lie between a byte literal's `b` and its closing quote, or 0.
+fn literal_len(get: &impl Fn(usize) -> u8, start: usize) -> usize {
+    let ends_word = |at: usize| {
+        let (f, s, t) = (get(at), get(at + 1), get(at + 2));
+        b" \n(){}.;,@\"".contains(&f)
+            || f == 0xc2 && (s == 0xab || s == 0xbb)
+            || f == 0xe2 && s == 0xa6 && (t == 0x83 || t == 0x84)
+    };
+    let closes = |at: usize| get(at) == 0x27 && ends_word(at + 1);
+    let third = get(start + 2);
+    if get(start) != b'b' || get(start + 1) != 0x27 {
+        0
+    } else if (b' '..=b'~').contains(&third) && third != 0x27 && third != b'\\' && closes(start + 3)
+    {
+        2
+    } else if third == b'\\' && b"\\\"'nrt0".contains(&get(start + 3)) && closes(start + 4) {
+        3
+    } else {
+        0
+    }
+}
