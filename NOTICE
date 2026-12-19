@@ -1,5 +1,5 @@
 rattle-lsp
-Copyright (c) 2026 wamra. Licensed under the Apache License 2.0 (see LICENSE).
+Copyright (c) 2026 wamra. Licensed under the MIT License (see LICENSE).
 
 The Rattle parser in this repository is an independent implementation, written
 against the grammar specification and the tests of

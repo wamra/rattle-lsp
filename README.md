@@ -39,4 +39,4 @@ The corpus tests run against a clone of the upstream repository:
 
 ## Licence
 
-Apache-2.0. See `LICENSE` and `NOTICE`.
+MIT. See `LICENSE` and `NOTICE`.
