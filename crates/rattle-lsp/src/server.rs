@@ -1,0 +1,498 @@
+//! The LSP main loop: handshake, dispatch, document sync and conversion of
+//! analysis results into protocol types. Logs go to stderr only; stdout is
+//! the protocol channel.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_types::{
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
+    HoverProviderCapability, InitializeParams, MarkupContent, MarkupKind, NumberOrString, OneOf,
+    PublishDiagnosticsParams, ReferenceParams, SaveOptions, ServerCapabilities,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::analysis::{self, Analysis};
+use crate::documents::Documents;
+use crate::line_index::{LineIndex, PositionEncoding};
+use crate::workspace::{Folder, Workspace};
+
+/// A fatal server error: the session ended abnormally.
+#[derive(Debug)]
+pub struct ServerError(String);
+
+impl ServerError {
+    fn new(msg: impl Into<String>) -> Self {
+        ServerError(msg.into())
+    }
+}
+
+impl fmt::Display for ServerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ServerError {}
+
+/// A failure inside one handler; becomes a JSON-RPC error response.
+#[derive(Debug)]
+struct HandlerError {
+    code: ErrorCode,
+    message: String,
+}
+
+impl HandlerError {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        HandlerError { code, message: message.into() }
+    }
+}
+
+type HandlerResult = Result<Value, HandlerError>;
+
+fn log(msg: &str) {
+    eprintln!("rattle-lsp: {msg}");
+}
+
+fn parse<P: DeserializeOwned>(params: Value) -> Result<P, HandlerError> {
+    serde_json::from_value(params)
+        .map_err(|e| HandlerError::new(ErrorCode::InvalidParams, format!("invalid params: {e}")))
+}
+
+fn to_json<T: serde::Serialize>(value: T) -> HandlerResult {
+    serde_json::to_value(value)
+        .map_err(|e| HandlerError::new(ErrorCode::InternalError, format!("serialization failed: {e}")))
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_owned()
+    }
+}
+
+/// Capabilities that match exactly what the server wires up.
+pub fn capabilities(encoding: PositionEncoding) -> ServerCapabilities {
+    ServerCapabilities {
+        position_encoding: Some(encoding.kind()),
+        text_document_sync: Some(TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
+            open_close: Some(true),
+            change: Some(TextDocumentSyncKind::INCREMENTAL),
+            will_save: None,
+            will_save_wait_until: None,
+            save: Some(SaveOptions { include_text: Some(false) }.into()),
+        })),
+        document_symbol_provider: Some(OneOf::Left(true)),
+        definition_provider: Some(OneOf::Left(true)),
+        references_provider: Some(OneOf::Left(true)),
+        hover_provider: Some(HoverProviderCapability::Simple(true)),
+        ..ServerCapabilities::default()
+    }
+}
+
+pub struct Server {
+    connection: Connection,
+    analysis: Box<dyn Analysis>,
+    documents: Documents,
+    workspace: Workspace,
+    encoding: PositionEncoding,
+    shutdown_requested: bool,
+}
+
+/// Runs a full session on `connection`: handshake, then the message loop
+/// until `exit`. Returns `Ok` after a clean `shutdown` + `exit`.
+pub fn run(connection: Connection, analysis: Box<dyn Analysis>) -> Result<(), ServerError> {
+    Server::initialize(connection, analysis)?.main_loop()
+}
+
+impl Server {
+    /// Performs the `initialize` handshake.
+    pub fn initialize(
+        connection: Connection,
+        mut analysis: Box<dyn Analysis>,
+    ) -> Result<Server, ServerError> {
+        let (id, raw) = connection
+            .initialize_start()
+            .map_err(|e| ServerError::new(format!("initialize failed: {e}")))?;
+        let params: InitializeParams = match serde_json::from_value(raw) {
+            Ok(p) => p,
+            Err(e) => {
+                let resp = Response::new_err(
+                    id,
+                    ErrorCode::InvalidParams as i32,
+                    format!("invalid initialize params: {e}"),
+                );
+                let _ = connection.sender.send(resp.into());
+                return Err(ServerError::new(format!("invalid initialize params: {e}")));
+            }
+        };
+        let offered = params
+            .capabilities
+            .general
+            .as_ref()
+            .and_then(|g| g.position_encodings.as_deref());
+        let encoding = PositionEncoding::negotiate(offered);
+        #[allow(deprecated)]
+        let root_uri = params.root_uri.clone();
+        let folders = params
+            .workspace_folders
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| Folder { uri: f.uri, name: f.name })
+            .collect();
+        let workspace = Workspace::new(root_uri, folders);
+
+        let roots = workspace.roots();
+        if catch_unwind(AssertUnwindSafe(|| analysis.set_workspace_roots(&roots))).is_err() {
+            log("analysis panicked in set_workspace_roots");
+        }
+
+        let result = serde_json::json!({
+            "capabilities": capabilities(encoding),
+            "serverInfo": { "name": "rattle-lsp", "version": env!("CARGO_PKG_VERSION") },
+        });
+        connection
+            .sender
+            .send(Response::new_ok(id, result).into())
+            .map_err(|_| ServerError::new("client disconnected during initialize"))?;
+
+        Ok(Server {
+            connection,
+            analysis,
+            documents: Documents::new(encoding),
+            workspace,
+            encoding,
+            shutdown_requested: false,
+        })
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
+    pub fn encoding(&self) -> PositionEncoding {
+        self.encoding
+    }
+
+    fn send(&self, msg: impl Into<Message>) -> Result<(), ServerError> {
+        self.connection
+            .sender
+            .send(msg.into())
+            .map_err(|_| ServerError::new("client disconnected"))
+    }
+
+    pub fn main_loop(mut self) -> Result<(), ServerError> {
+        loop {
+            let msg = match self.connection.receiver.recv() {
+                Ok(m) => m,
+                Err(_) if self.shutdown_requested => return Ok(()),
+                Err(_) => return Err(ServerError::new("connection closed without exit")),
+            };
+            match msg {
+                Message::Request(req) => self.on_request(req)?,
+                Message::Notification(n) if n.method == "exit" => {
+                    return if self.shutdown_requested {
+                        Ok(())
+                    } else {
+                        Err(ServerError::new("exit received before shutdown"))
+                    };
+                }
+                Message::Notification(n) => self.on_notification(n)?,
+                Message::Response(_) => {}
+            }
+        }
+    }
+
+    fn on_request(&mut self, req: Request) -> Result<(), ServerError> {
+        let Request { id, method, params } = req;
+        if method == "shutdown" {
+            self.shutdown_requested = true;
+            return self.send(Response::new_ok(id, Value::Null));
+        }
+        if self.shutdown_requested {
+            return self.send(Response::new_err(
+                id,
+                ErrorCode::InvalidRequest as i32,
+                "server is shutting down".to_owned(),
+            ));
+        }
+        let outcome = catch_unwind(AssertUnwindSafe(|| self.handle_request(&method, params)));
+        let resp = match outcome {
+            Ok(Ok(value)) => Response::new_ok(id, value),
+            Ok(Err(e)) => Response::new_err(id, e.code as i32, e.message),
+            Err(payload) => {
+                let msg = panic_message(payload.as_ref());
+                log(&format!("panic while handling {method}: {msg}"));
+                Response::new_err(
+                    id,
+                    ErrorCode::InternalError as i32,
+                    format!("internal error while handling {method}: {msg}"),
+                )
+            }
+        };
+        self.send(resp)
+    }
+
+    fn handle_request(&self, method: &str, params: Value) -> HandlerResult {
+        match method {
+            "textDocument/documentSymbol" => self.document_symbol(parse(params)?),
+            "textDocument/definition" => self.definition(parse(params)?),
+            "textDocument/references" => self.references(parse(params)?),
+            "textDocument/hover" => self.hover(parse(params)?),
+            _ => Err(HandlerError::new(
+                ErrorCode::MethodNotFound,
+                format!("method not found: {method}"),
+            )),
+        }
+    }
+
+    fn on_notification(&mut self, n: Notification) -> Result<(), ServerError> {
+        let Notification { method, params } = n;
+        let outcome = catch_unwind(AssertUnwindSafe(|| self.handle_notification(&method, params)));
+        match outcome {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                log(&format!("notification {method}: {}", e.message));
+                Ok(())
+            }
+            Err(payload) => {
+                log(&format!("panic while handling {method}: {}", panic_message(payload.as_ref())));
+                Ok(())
+            }
+        }
+    }
+
+    fn handle_notification(&mut self, method: &str, params: Value) -> Result<(), HandlerError> {
+        match method {
+            "textDocument/didOpen" => {
+                let p: DidOpenTextDocumentParams = parse(params)?;
+                let item = p.text_document;
+                let doc = self.documents.open(item.uri.clone(), item.version, item.text);
+                let text = doc.text.clone();
+                self.analysis.set_file(&item.uri, Some(text));
+                self.publish_diagnostics(&item.uri)
+            }
+            "textDocument/didChange" => {
+                let p: DidChangeTextDocumentParams = parse(params)?;
+                let uri = p.text_document.uri;
+                let doc = self
+                    .documents
+                    .change(&uri, p.text_document.version, p.content_changes)
+                    .map_err(|e| HandlerError::new(ErrorCode::InvalidParams, e.to_string()))?;
+                let text = doc.text.clone();
+                self.analysis.set_file(&uri, Some(text));
+                self.publish_diagnostics(&uri)
+            }
+            "textDocument/didClose" => {
+                let p: DidCloseTextDocumentParams = parse(params)?;
+                let uri = p.text_document.uri;
+                self.documents.close(&uri);
+                self.analysis.set_file(&uri, None);
+                self.publish_diagnostics(&uri)
+            }
+            "textDocument/didSave" => {
+                let p: DidSaveTextDocumentParams = parse(params)?;
+                self.publish_diagnostics(&p.text_document.uri)
+            }
+            // `initialized`, `$/cancelRequest`, `$/setTrace` and any other
+            // notification need no action.
+            _ => Ok(()),
+        }
+    }
+
+    fn resolver(&self) -> Resolver<'_> {
+        Resolver {
+            documents: &self.documents,
+            analysis: self.analysis.as_ref(),
+            encoding: self.encoding,
+            cache: HashMap::new(),
+        }
+    }
+
+    /// Publishes the diagnostics for `uri`; an empty list when it is not open.
+    fn publish_diagnostics(&self, uri: &Uri) -> Result<(), HandlerError> {
+        let (diagnostics, version) = match self.documents.get(uri) {
+            Some(doc) => {
+                let mut resolver = self.resolver();
+                let diags = self.analysis.diagnostics(uri);
+                (
+                    diags.iter().map(|d| convert_diag(d, &doc.index, &mut resolver)).collect(),
+                    Some(doc.version),
+                )
+            }
+            None => (Vec::new(), None),
+        };
+        let params = PublishDiagnosticsParams { uri: uri.clone(), diagnostics, version };
+        self.send(Notification::new("textDocument/publishDiagnostics".to_owned(), params))
+            .map_err(|e| HandlerError::new(ErrorCode::InternalError, e.to_string()))
+    }
+
+    fn document_symbol(&self, p: DocumentSymbolParams) -> HandlerResult {
+        let uri = p.text_document.uri;
+        let Some(doc) = self.documents.get(&uri) else {
+            return to_json(DocumentSymbolResponse::Nested(Vec::new()));
+        };
+        let symbols: Vec<DocumentSymbol> = self
+            .analysis
+            .document_symbols(&uri)
+            .iter()
+            .map(|s| convert_symbol(s, &doc.index))
+            .collect();
+        to_json(DocumentSymbolResponse::Nested(symbols))
+    }
+
+    fn definition(&self, p: GotoDefinitionParams) -> HandlerResult {
+        let pos = p.text_document_position_params;
+        let uri = pos.text_document.uri;
+        let Some(doc) = self.documents.get(&uri) else {
+            return to_json(GotoDefinitionResponse::Array(Vec::new()));
+        };
+        let offset = doc.index.offset(pos.position);
+        let locations = self.analysis.definition(&uri, offset);
+        to_json(GotoDefinitionResponse::Array(self.resolver().locations(&locations)))
+    }
+
+    fn references(&self, p: ReferenceParams) -> HandlerResult {
+        let pos = p.text_document_position;
+        let uri = pos.text_document.uri;
+        let Some(doc) = self.documents.get(&uri) else {
+            return to_json(Vec::<lsp_types::Location>::new());
+        };
+        let offset = doc.index.offset(pos.position);
+        let locations = self.analysis.references(&uri, offset, p.context.include_declaration);
+        to_json(self.resolver().locations(&locations))
+    }
+
+    fn hover(&self, p: HoverParams) -> HandlerResult {
+        let pos = p.text_document_position_params;
+        let uri = pos.text_document.uri;
+        let Some(doc) = self.documents.get(&uri) else {
+            return Ok(Value::Null);
+        };
+        let offset = doc.index.offset(pos.position);
+        match self.analysis.hover(&uri, offset) {
+            None => Ok(Value::Null),
+            Some(info) => to_json(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: info.markdown,
+                }),
+                range: info.range.map(|r| doc.index.range(r)),
+            }),
+        }
+    }
+}
+
+/// Converts analysis locations to LSP locations, building a line index for
+/// files that are not open from the text the analysis can supply.
+struct Resolver<'a> {
+    documents: &'a Documents,
+    analysis: &'a dyn Analysis,
+    encoding: PositionEncoding,
+    cache: HashMap<Uri, Option<LineIndex>>,
+}
+
+impl Resolver<'_> {
+    fn index(&mut self, uri: &Uri) -> Option<&LineIndex> {
+        let (documents, analysis, encoding) = (self.documents, self.analysis, self.encoding);
+        self.cache
+            .entry(uri.clone())
+            .or_insert_with(|| match documents.get(uri) {
+                Some(doc) => Some(doc.index.clone()),
+                None => analysis.text(uri).map(|t| LineIndex::new(t, encoding)),
+            })
+            .as_ref()
+    }
+
+    fn location(&mut self, loc: &analysis::Location) -> Option<lsp_types::Location> {
+        let Some(index) = self.index(&loc.uri) else {
+            log(&format!("no text for {}; dropping location", loc.uri.as_str()));
+            return None;
+        };
+        Some(lsp_types::Location { uri: loc.uri.clone(), range: index.range(loc.range) })
+    }
+
+    fn locations(&mut self, locs: &[analysis::Location]) -> Vec<lsp_types::Location> {
+        locs.iter().filter_map(|l| self.location(l)).collect()
+    }
+}
+
+fn convert_severity(s: analysis::Severity) -> lsp_types::DiagnosticSeverity {
+    use lsp_types::DiagnosticSeverity as D;
+    match s {
+        analysis::Severity::Error => D::ERROR,
+        analysis::Severity::Warning => D::WARNING,
+        analysis::Severity::Information => D::INFORMATION,
+        analysis::Severity::Hint => D::HINT,
+    }
+}
+
+fn convert_diag(
+    d: &analysis::Diag,
+    index: &LineIndex,
+    resolver: &mut Resolver<'_>,
+) -> lsp_types::Diagnostic {
+    let related: Vec<lsp_types::DiagnosticRelatedInformation> = d
+        .related
+        .iter()
+        .filter_map(|r| {
+            resolver.location(&r.location).map(|location| {
+                lsp_types::DiagnosticRelatedInformation { location, message: r.message.clone() }
+            })
+        })
+        .collect();
+    lsp_types::Diagnostic {
+        range: index.range(d.range),
+        severity: Some(convert_severity(d.severity)),
+        code: d.code.clone().map(NumberOrString::String),
+        source: Some("rattle".to_owned()),
+        message: d.message.clone(),
+        related_information: if related.is_empty() { None } else { Some(related) },
+        ..lsp_types::Diagnostic::default()
+    }
+}
+
+fn convert_kind(k: analysis::SymbolKind) -> lsp_types::SymbolKind {
+    use analysis::SymbolKind as K;
+    use lsp_types::SymbolKind as L;
+    match k {
+        K::Module => L::MODULE,
+        K::Struct => L::STRUCT,
+        K::Enum => L::ENUM,
+        K::Variant => L::ENUM_MEMBER,
+        K::Trait => L::INTERFACE,
+        K::Impl => L::OBJECT,
+        K::Function => L::FUNCTION,
+        K::Method => L::METHOD,
+        K::Field => L::FIELD,
+        K::Const => L::CONSTANT,
+        K::Static => L::VARIABLE,
+        K::TypeAlias => L::CLASS,
+        K::Variable | K::Parameter => L::VARIABLE,
+        K::Macro => L::FUNCTION,
+    }
+}
+
+#[allow(deprecated)]
+fn convert_symbol(s: &analysis::Symbol, index: &LineIndex) -> DocumentSymbol {
+    let children: Vec<DocumentSymbol> = s.children.iter().map(|c| convert_symbol(c, index)).collect();
+    DocumentSymbol {
+        name: s.name.clone(),
+        detail: s.detail.clone(),
+        kind: convert_kind(s.kind),
+        tags: None,
+        deprecated: None,
+        range: index.range(s.range),
+        selection_range: index.range(s.selection_range),
+        children: if children.is_empty() { None } else { Some(children) },
+    }
+}
