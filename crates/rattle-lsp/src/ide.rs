@@ -7,13 +7,14 @@ use std::sync::Arc;
 
 use lsp_types::Uri;
 use rattle_ide::{
-    CallEdgeData, CallItemData, Config, Confidence, Ide, Loc, Refusal, RefusalKind, SymKind, SymbolNode, WsSymbol,
+    CallEdgeData, CallItemData, Confidence, Config, Ide, Loc, Refusal, RefusalKind, SymKind,
+    SymbolNode, WsSymbol,
 };
 
 use crate::analysis::{
-    Analysis, ByteRange, CallEdge, CallItem, Diag, FileEdit, Features, HoverInfo, Location, PrepareRename,
-    RefHit, RefusalInfo, RefusalSite, RenameEdits, RenameRefusal, Severity, Symbol, SymbolKind, TextEdit,
-    WorkspaceSymbol,
+    Analysis, ByteRange, CallEdge, CallItem, Diag, Features, FileEdit, HoverInfo, Location,
+    PrepareRename, RefHit, RefusalInfo, RefusalSite, RenameEdits, RenameRefusal, Severity, Symbol,
+    SymbolKind, TextEdit, WorkspaceSymbol,
 };
 use crate::paths::{path_to_uri, uri_to_path};
 
@@ -22,6 +23,7 @@ const WORKSPACE_SYMBOL_CAP: usize = 200;
 
 pub struct IdeAnalysis {
     ide: Ide,
+    scanning: bool,
 }
 
 impl Default for IdeAnalysis {
@@ -32,7 +34,10 @@ impl Default for IdeAnalysis {
 
 impl IdeAnalysis {
     pub fn new() -> IdeAnalysis {
-        IdeAnalysis { ide: Ide::new(Config::default()) }
+        IdeAnalysis {
+            ide: Ide::new(Config::default()),
+            scanning: false,
+        }
     }
 
     /// The underlying analysis, for callers that need more than the protocol does.
@@ -86,7 +91,10 @@ fn sym_kind(k: SymbolKind) -> SymKind {
 }
 
 fn location(loc: &Loc) -> Option<Location> {
-    Some(Location { uri: path_to_uri(&loc.path)?, range: byte_range(loc.span) })
+    Some(Location {
+        uri: path_to_uri(&loc.path)?,
+        range: byte_range(loc.span),
+    })
 }
 
 fn symbol(n: &SymbolNode) -> Symbol {
@@ -144,7 +152,12 @@ fn refusal(r: Refusal) -> RenameRefusal {
             .sites
             .iter()
             .filter_map(|s| {
-                Some(RefusalSite { uri: path_to_uri(&s.path)?, range: byte_range(s.span), line: s.line, shown: s.shown.clone() })
+                Some(RefusalSite {
+                    uri: path_to_uri(&s.path)?,
+                    range: byte_range(s.span),
+                    line: s.line,
+                    shown: s.shown.clone(),
+                })
             })
             .collect(),
         total: r.total,
@@ -180,8 +193,15 @@ fn refusal(r: Refusal) -> RenameRefusal {
 impl IdeAnalysis {
     /// The snapshot may lag the text of an open buffer for a moment (a build in
     /// progress skips publishing). A rename works on exact texts, so it waits for none of them to differ.
-    fn check_fresh(&self, snap: &rattle_ide::Snapshot, p: &std::path::Path) -> Result<(), RenameRefusal> {
-        let in_snapshot = snap.id_of(p).and_then(|id| snap.file(id)).map(|f| f.text.clone());
+    fn check_fresh(
+        &self,
+        snap: &rattle_ide::Snapshot,
+        p: &std::path::Path,
+    ) -> Result<(), RenameRefusal> {
+        let in_snapshot = snap
+            .id_of(p)
+            .and_then(|id| snap.file(id))
+            .map(|f| f.text.clone());
         match (in_snapshot, self.ide.text(p)) {
             (Some(a), Some(b)) if a == b => Ok(()),
             _ => Err(RenameRefusal::VerificationFailed(RefusalInfo::new(
@@ -199,7 +219,9 @@ impl Analysis for IdeAnalysis {
     }
 
     fn diagnostics(&self, uri: &Uri) -> Vec<Diag> {
-        let Some(p) = path_of(uri) else { return Vec::new() };
+        let Some(p) = path_of(uri) else {
+            return Vec::new();
+        };
         self.ide
             .snapshot()
             .diagnostics(&p)
@@ -209,27 +231,49 @@ impl Analysis for IdeAnalysis {
     }
 
     fn document_symbols(&self, uri: &Uri) -> Vec<Symbol> {
-        let Some(p) = path_of(uri) else { return Vec::new() };
-        self.ide.snapshot().document_symbols(&p).iter().map(symbol).collect()
+        let Some(p) = path_of(uri) else {
+            return Vec::new();
+        };
+        self.ide
+            .snapshot()
+            .document_symbols(&p)
+            .iter()
+            .map(symbol)
+            .collect()
     }
 
     fn definition(&self, uri: &Uri, offset: u32) -> Vec<Location> {
-        let Some(p) = path_of(uri) else { return Vec::new() };
-        self.ide.snapshot().definition(&p, offset).iter().filter_map(location).collect()
+        let Some(p) = path_of(uri) else {
+            return Vec::new();
+        };
+        self.ide
+            .snapshot()
+            .definition(&p, offset)
+            .iter()
+            .filter_map(location)
+            .collect()
     }
 
     fn references(&self, uri: &Uri, offset: u32, include_decl: bool) -> Vec<Location> {
-        self.references_ranked(uri, offset, include_decl).into_iter().map(|h| h.location).collect()
+        self.references_ranked(uri, offset, include_decl)
+            .into_iter()
+            .map(|h| h.location)
+            .collect()
     }
 
     fn references_ranked(&self, uri: &Uri, offset: u32, include_decl: bool) -> Vec<RefHit> {
-        let Some(p) = path_of(uri) else { return Vec::new() };
+        let Some(p) = path_of(uri) else {
+            return Vec::new();
+        };
         self.ide
             .snapshot()
             .references(&p, offset, include_decl)
             .iter()
             .filter_map(|r| {
-                Some(RefHit { location: location(&r.loc)?, candidate: r.confidence == Confidence::Candidate })
+                Some(RefHit {
+                    location: location(&r.loc)?,
+                    candidate: r.confidence == Confidence::Candidate,
+                })
             })
             .collect()
     }
@@ -237,7 +281,10 @@ impl Analysis for IdeAnalysis {
     fn hover(&self, uri: &Uri, offset: u32) -> Option<HoverInfo> {
         let p = path_of(uri)?;
         let h = self.ide.snapshot().hover(&p, offset)?;
-        Some(HoverInfo { markdown: h.markdown, range: Some(byte_range(h.range)) })
+        Some(HoverInfo {
+            markdown: h.markdown,
+            range: Some(byte_range(h.range)),
+        })
     }
 
     fn text(&self, uri: &Uri) -> Option<Arc<str>> {
@@ -246,11 +293,24 @@ impl Analysis for IdeAnalysis {
 
     fn set_workspace_roots(&mut self, roots: &[PathBuf]) {
         // The scan runs on its own thread; `initialize` is not held up.
+        self.scanning = true;
         let _ = self.ide.start_scan(roots);
     }
 
+    fn generation(&self) -> u64 {
+        self.ide.generation()
+    }
+
+    fn busy(&self) -> bool {
+        self.scanning && !self.ide.indexing_complete()
+    }
+
     fn features(&self) -> Features {
-        Features { workspace_symbols: true, call_hierarchy: true, rename: true }
+        Features {
+            workspace_symbols: true,
+            call_hierarchy: true,
+            rename: true,
+        }
     }
 
     fn workspace_symbols(&self, query: &str) -> Vec<WorkspaceSymbol> {
@@ -270,37 +330,57 @@ impl Analysis for IdeAnalysis {
     }
 
     fn prepare_call_hierarchy(&self, uri: &Uri, offset: u32) -> Vec<CallItem> {
-        let Some(p) = path_of(uri) else { return Vec::new() };
-        self.ide.snapshot().prepare_call_hierarchy(&p, offset).iter().filter_map(call_item).collect()
+        let Some(p) = path_of(uri) else {
+            return Vec::new();
+        };
+        self.ide
+            .snapshot()
+            .prepare_call_hierarchy(&p, offset)
+            .iter()
+            .filter_map(call_item)
+            .collect()
     }
 
     fn incoming_calls(&self, item: &CallItem) -> Vec<CallEdge> {
-        let Some(d) = call_item_data(item) else { return Vec::new() };
+        let Some(d) = call_item_data(item) else {
+            return Vec::new();
+        };
         edges(self.ide.snapshot().incoming_calls(&d))
     }
 
     fn outgoing_calls(&self, item: &CallItem) -> Vec<CallEdge> {
-        let Some(d) = call_item_data(item) else { return Vec::new() };
+        let Some(d) = call_item_data(item) else {
+            return Vec::new();
+        };
         edges(self.ide.snapshot().outgoing_calls(&d))
     }
 
     fn prepare_rename(&self, uri: &Uri, offset: u32) -> Result<PrepareRename, RenameRefusal> {
         let Some(p) = path_of(uri) else {
-            return Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: the document is not a local file.")));
+            return Err(RenameRefusal::NothingToRename(RefusalInfo::new(
+                "Rename refused: the document is not a local file.",
+            )));
         };
         let snap = self.ide.snapshot();
         self.check_fresh(&snap, &p)?;
         let t = snap.prepare_rename(&p, offset).map_err(refusal)?;
-        Ok(PrepareRename { range: byte_range(t.span), placeholder: t.placeholder })
+        Ok(PrepareRename {
+            range: byte_range(t.span),
+            placeholder: t.placeholder,
+        })
     }
 
     fn rename(&self, uri: &Uri, offset: u32, new_name: &str) -> Result<RenameEdits, RenameRefusal> {
         let Some(p) = path_of(uri) else {
-            return Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: the document is not a local file.")));
+            return Err(RenameRefusal::NothingToRename(RefusalInfo::new(
+                "Rename refused: the document is not a local file.",
+            )));
         };
         let snap = self.ide.snapshot();
         self.check_fresh(&snap, &p)?;
-        let plan = snap.plan_rename(&p, offset, new_name, self.ide.config()).map_err(refusal)?;
+        let plan = snap
+            .plan_rename(&p, offset, new_name, self.ide.config())
+            .map_err(refusal)?;
         let mut files = Vec::with_capacity(plan.files.len());
         for fe in &plan.files {
             self.check_fresh(&snap, &fe.path)?;
@@ -312,7 +392,10 @@ impl Analysis for IdeAnalysis {
             let edits = fe
                 .edits
                 .iter()
-                .map(|e| TextEdit { range: byte_range(e.span), new_text: e.new_text.clone() })
+                .map(|e| TextEdit {
+                    range: byte_range(e.span),
+                    new_text: e.new_text.clone(),
+                })
                 .collect();
             files.push(FileEdit { uri, edits });
         }

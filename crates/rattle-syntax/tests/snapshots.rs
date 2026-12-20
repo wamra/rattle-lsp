@@ -20,9 +20,14 @@ fn snapshot(name: &str, source: &str) {
     for error in parsed.errors() {
         shown.push_str(&format!("  {:?} {}\n", error.range, error.message));
     }
-    let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "snapshots", &format!("{name}.txt")]
-        .iter()
-        .collect();
+    let path: PathBuf = [
+        env!("CARGO_MANIFEST_DIR"),
+        "tests",
+        "snapshots",
+        &format!("{name}.txt"),
+    ]
+    .iter()
+    .collect();
     if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
         fs::write(&path, &shown).expect("the snapshot can be written");
         return;

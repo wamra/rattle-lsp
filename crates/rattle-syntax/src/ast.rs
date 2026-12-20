@@ -662,25 +662,73 @@ impl PathSegment {
 ast_any!(
     /// Any type.
     Type {
-        PATH_TYPE, REF_TYPE, PTR_TYPE, TUPLE_TYPE, PAREN_TYPE, ARRAY_TYPE, SLICE_TYPE, DYN_TYPE,
-        IMPL_TYPE, FN_PTR_TYPE, NEVER_TYPE, INFER_TYPE, MACRO_CALL
+        PATH_TYPE,
+        REF_TYPE,
+        PTR_TYPE,
+        TUPLE_TYPE,
+        PAREN_TYPE,
+        ARRAY_TYPE,
+        SLICE_TYPE,
+        DYN_TYPE,
+        IMPL_TYPE,
+        FN_PTR_TYPE,
+        NEVER_TYPE,
+        INFER_TYPE,
+        MACRO_CALL
     }
 );
 ast_any!(
     /// Any pattern.
     Pat {
-        IDENT_PAT, WILDCARD_PAT, REST_PAT, TUPLE_PAT, PAREN_PAT, SLICE_PAT, REF_PAT, OR_PAT,
-        LITERAL_PAT, RANGE_PAT, PATH_PAT, TUPLE_STRUCT_PAT, RECORD_PAT
+        IDENT_PAT,
+        WILDCARD_PAT,
+        REST_PAT,
+        TUPLE_PAT,
+        PAREN_PAT,
+        SLICE_PAT,
+        REF_PAT,
+        OR_PAT,
+        LITERAL_PAT,
+        RANGE_PAT,
+        PATH_PAT,
+        TUPLE_STRUCT_PAT,
+        RECORD_PAT
     }
 );
 ast_any!(
     /// Any expression.
     Expr {
-        LITERAL, PATH_EXPR, UNDERSCORE_EXPR, CALL_EXPR, METHOD_CALL_EXPR, FIELD_EXPR, INDEX_EXPR,
-        TRY_EXPR, AWAIT_EXPR, CAST_EXPR, REF_EXPR, PREFIX_EXPR, BIN_EXPR, RANGE_EXPR, PAREN_EXPR,
-        TUPLE_EXPR, ARRAY_EXPR, CLOSURE_EXPR, RETURN_EXPR, BREAK_EXPR, CONTINUE_EXPR, LET_EXPR,
-        IF_EXPR, MATCH_EXPR, WHILE_EXPR, LOOP_EXPR, FOR_EXPR, BLOCK_EXPR, DO_FINALLY_EXPR,
-        RECORD_EXPR, MACRO_CALL
+        LITERAL,
+        PATH_EXPR,
+        UNDERSCORE_EXPR,
+        CALL_EXPR,
+        METHOD_CALL_EXPR,
+        FIELD_EXPR,
+        INDEX_EXPR,
+        TRY_EXPR,
+        AWAIT_EXPR,
+        CAST_EXPR,
+        REF_EXPR,
+        PREFIX_EXPR,
+        BIN_EXPR,
+        RANGE_EXPR,
+        PAREN_EXPR,
+        TUPLE_EXPR,
+        ARRAY_EXPR,
+        CLOSURE_EXPR,
+        RETURN_EXPR,
+        BREAK_EXPR,
+        CONTINUE_EXPR,
+        LET_EXPR,
+        IF_EXPR,
+        MATCH_EXPR,
+        WHILE_EXPR,
+        LOOP_EXPR,
+        FOR_EXPR,
+        BLOCK_EXPR,
+        DO_FINALLY_EXPR,
+        RECORD_EXPR,
+        MACRO_CALL
     }
 );
 ast_node!(ArgList, ARG_LIST);

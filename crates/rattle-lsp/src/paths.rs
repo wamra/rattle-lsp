@@ -173,11 +173,26 @@ mod tests {
 
     #[test]
     fn unix_uri_to_path() {
-        assert_eq!(uri_str_to_path_str("file:///home/me/a.rt", Unix).as_deref(), Some("/home/me/a.rt"));
-        assert_eq!(uri_str_to_path_str("file:///a%20b/%C3%A9.rt", Unix).as_deref(), Some("/a b/é.rt"));
-        assert_eq!(uri_str_to_path_str("FILE://localhost/x", Unix).as_deref(), Some("/x"));
-        assert_eq!(uri_str_to_path_str("file:/x/y", Unix).as_deref(), Some("/x/y"));
-        assert_eq!(uri_str_to_path_str("file:///x?q=1#frag", Unix).as_deref(), Some("/x"));
+        assert_eq!(
+            uri_str_to_path_str("file:///home/me/a.rt", Unix).as_deref(),
+            Some("/home/me/a.rt")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file:///a%20b/%C3%A9.rt", Unix).as_deref(),
+            Some("/a b/é.rt")
+        );
+        assert_eq!(
+            uri_str_to_path_str("FILE://localhost/x", Unix).as_deref(),
+            Some("/x")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file:/x/y", Unix).as_deref(),
+            Some("/x/y")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file:///x?q=1#frag", Unix).as_deref(),
+            Some("/x")
+        );
         assert_eq!(uri_str_to_path_str("file://server/share/x", Unix), None);
         assert_eq!(uri_str_to_path_str("untitled:Untitled-1", Unix), None);
         assert_eq!(uri_str_to_path_str("https://example.com/x", Unix), None);
@@ -187,23 +202,56 @@ mod tests {
 
     #[test]
     fn windows_uri_to_path() {
-        assert_eq!(uri_str_to_path_str("file:///C:/Users/me/a.rt", Windows).as_deref(), Some("C:\\Users\\me\\a.rt"));
-        assert_eq!(uri_str_to_path_str("file:///c%3A/Users/a%20b.rt", Windows).as_deref(), Some("c:\\Users\\a b.rt"));
-        assert_eq!(uri_str_to_path_str("file:///C:", Windows).as_deref(), Some("C:\\"));
-        assert_eq!(uri_str_to_path_str("file:///C:/", Windows).as_deref(), Some("C:\\"));
-        assert_eq!(uri_str_to_path_str("file://server/share/dir/a.rt", Windows).as_deref(), Some("\\\\server\\share\\dir\\a.rt"));
-        assert_eq!(uri_str_to_path_str("file://localhost/C:/x", Windows).as_deref(), Some("C:\\x"));
-        assert_eq!(uri_str_to_path_str("file:///C:/%C3%A9", Windows).as_deref(), Some("C:\\é"));
+        assert_eq!(
+            uri_str_to_path_str("file:///C:/Users/me/a.rt", Windows).as_deref(),
+            Some("C:\\Users\\me\\a.rt")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file:///c%3A/Users/a%20b.rt", Windows).as_deref(),
+            Some("c:\\Users\\a b.rt")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file:///C:", Windows).as_deref(),
+            Some("C:\\")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file:///C:/", Windows).as_deref(),
+            Some("C:\\")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file://server/share/dir/a.rt", Windows).as_deref(),
+            Some("\\\\server\\share\\dir\\a.rt")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file://localhost/C:/x", Windows).as_deref(),
+            Some("C:\\x")
+        );
+        assert_eq!(
+            uri_str_to_path_str("file:///C:/%C3%A9", Windows).as_deref(),
+            Some("C:\\é")
+        );
         assert_eq!(uri_str_to_path_str("http://x/C:/y", Windows), None);
     }
 
     #[test]
     fn path_to_uri_strings() {
-        assert_eq!(path_str_to_uri_str("/home/me/a b.rt", Unix).as_deref(), Some("file:///home/me/a%20b.rt"));
-        assert_eq!(path_str_to_uri_str("/é#?%.rt", Unix).as_deref(), Some("file:///%C3%A9%23%3F%25.rt"));
+        assert_eq!(
+            path_str_to_uri_str("/home/me/a b.rt", Unix).as_deref(),
+            Some("file:///home/me/a%20b.rt")
+        );
+        assert_eq!(
+            path_str_to_uri_str("/é#?%.rt", Unix).as_deref(),
+            Some("file:///%C3%A9%23%3F%25.rt")
+        );
         assert_eq!(path_str_to_uri_str("rel/a.rt", Unix), None);
-        assert_eq!(path_str_to_uri_str("C:\\Users\\me\\a b.rt", Windows).as_deref(), Some("file:///C:/Users/me/a%20b.rt"));
-        assert_eq!(path_str_to_uri_str("\\\\server\\share\\a.rt", Windows).as_deref(), Some("file://server/share/a.rt"));
+        assert_eq!(
+            path_str_to_uri_str("C:\\Users\\me\\a b.rt", Windows).as_deref(),
+            Some("file:///C:/Users/me/a%20b.rt")
+        );
+        assert_eq!(
+            path_str_to_uri_str("\\\\server\\share\\a.rt", Windows).as_deref(),
+            Some("file://server/share/a.rt")
+        );
         assert_eq!(path_str_to_uri_str("rel\\a.rt", Windows), None);
     }
 

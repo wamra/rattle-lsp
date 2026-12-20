@@ -75,7 +75,11 @@ impl DefKind {
     pub fn is_local(self) -> bool {
         matches!(
             self,
-            DefKind::Local | DefKind::Param | DefKind::TypeParam | DefKind::ConstParam | DefKind::Label
+            DefKind::Local
+                | DefKind::Param
+                | DefKind::TypeParam
+                | DefKind::ConstParam
+                | DefKind::Label
         )
     }
 }
@@ -307,11 +311,16 @@ pub struct FileIndex {
 
 impl FileIndex {
     pub fn slice(&self, s: Span) -> &str {
-        self.text.get(s.start as usize..s.end as usize).unwrap_or("")
+        self.text
+            .get(s.start as usize..s.end as usize)
+            .unwrap_or("")
     }
 
     pub fn def_name(&self, idx: u32) -> &str {
-        self.defs.get(idx as usize).map(|d| self.slice(d.name)).unwrap_or("")
+        self.defs
+            .get(idx as usize)
+            .map(|d| self.slice(d.name))
+            .unwrap_or("")
     }
 
     pub fn ref_name(&self, r: &Ref) -> &str {
@@ -320,7 +329,11 @@ impl FileIndex {
 
     /// The children of a definition, in order.
     pub fn children(&self, idx: u32) -> impl Iterator<Item = u32> + '_ {
-        let mut cur = self.defs.get(idx as usize).map(|d| d.first_child).unwrap_or(NONE);
+        let mut cur = self
+            .defs
+            .get(idx as usize)
+            .map(|d| d.first_child)
+            .unwrap_or(NONE);
         std::iter::from_fn(move || {
             if cur == NONE {
                 return None;

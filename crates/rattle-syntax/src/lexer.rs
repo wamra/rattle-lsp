@@ -117,7 +117,8 @@ pub(crate) fn forbidden_chars(text: &str) -> Vec<TextRange> {
         {
             2
         } else if first == 0xe2
-            && (second == 0x80 && ((0x8b..=0x8f).contains(&third) || (0xa8..=0xae).contains(&third))
+            && (second == 0x80
+                && ((0x8b..=0x8f).contains(&third) || (0xa8..=0xae).contains(&third))
                 || second == 0x81 && (0xa6..=0xa9).contains(&third))
         {
             3
@@ -140,7 +141,8 @@ struct Lexer<'a> {
     end: usize,
 }
 
-fn is_word_byte(byte: u8) -> bool {
+/// Whether `byte` can be part of an identifier or a number: an ASCII letter, digit or `_`.
+pub fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
@@ -265,8 +267,8 @@ impl Lexer<'_> {
         };
         let later = self.at(whole + 1);
         let last_point = self.at(whole) == b'.' && later != b'.' && !is_word_byte(later);
-        let signed_exponent = matches!(self.at(end), b'e' | b'E')
-            && matches!(self.at(end + 1), b'+' | b'-');
+        let signed_exponent =
+            matches!(self.at(end), b'e' | b'E') && matches!(self.at(end + 1), b'+' | b'-');
         if last_point {
             whole + 1
         } else if signed_exponent {
@@ -379,9 +381,8 @@ impl Lexer<'_> {
         }
         let first = self.at(start);
         let second = self.at(start + 1);
-        let lifetime_second = second == b'\''
-            && is_word_byte(self.at(start + 2))
-            && self.at(start + 3) != b'\'';
+        let lifetime_second =
+            second == b'\'' && is_word_byte(self.at(start + 2)) && self.at(start + 3) != b'\'';
         let prefixed = first == b'b' && matches!(second, b'"' | b'\'') && !lifetime_second
             || first == b'c' && second == b'"';
         if prefixed {
@@ -399,10 +400,7 @@ impl Lexer<'_> {
         }
         let end = self.word_end(start);
         self.pos = end;
-        let kind = self
-            .bytes
-            .get(start..end)
-            .map_or(IDENT, keyword_kind);
+        let kind = self.bytes.get(start..end).map_or(IDENT, keyword_kind);
         (kind, None)
     }
 
@@ -634,9 +632,10 @@ mod tests {
         assert_eq!(kinds("/// d")[0].0, DOC_COMMENT);
         assert_eq!(kinds("//// d")[0].0, LINE_COMMENT);
         assert_eq!(kinds("/* a /* b */ c */")[0].0, BLOCK_COMMENT);
-        assert_eq!(significant("ghost requires ensures r#fn"), vec![
-            GHOST_KW, REQUIRES_KW, ENSURES_KW, IDENT
-        ]);
+        assert_eq!(
+            significant("ghost requires ensures r#fn"),
+            vec![GHOST_KW, REQUIRES_KW, ENSURES_KW, IDENT]
+        );
         let open = lex("/* x");
         assert_eq!(open[0].error, Some("unterminated block comment"));
     }

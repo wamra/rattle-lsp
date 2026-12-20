@@ -27,11 +27,9 @@ mod lexer;
 mod parser;
 mod syntax_kind;
 
-pub use lexer::{lex, Token};
+pub use lexer::{is_word_byte, lex, Token};
 pub use rowan::{TextRange, TextSize};
-pub use syntax_kind::{
-    RattleLanguage, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken,
-};
+pub use syntax_kind::{RattleLanguage, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
 use rowan::GreenNode;
 

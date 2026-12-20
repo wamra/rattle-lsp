@@ -272,7 +272,14 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(R_PAREN);
-                self.complete(m, if count == 1 && !trailing { PAREN_EXPR } else { TUPLE_EXPR });
+                self.complete(
+                    m,
+                    if count == 1 && !trailing {
+                        PAREN_EXPR
+                    } else {
+                        TUPLE_EXPR
+                    },
+                );
                 true
             }
             L_BRACK => {

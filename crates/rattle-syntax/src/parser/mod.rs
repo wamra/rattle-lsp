@@ -187,10 +187,7 @@ impl<'a> Parser<'a> {
 
     /// Emits the trivia before the next token (or the rest of the text at the end).
     pub(crate) fn flush_trivia(&mut self) {
-        let upto = self
-            .toks
-            .get(self.pos)
-            .map_or(self.text.len(), |t| t.start);
+        let upto = self.toks.get(self.pos).map_or(self.text.len(), |t| t.start);
         if self.emitted < upto {
             for token in lexer::lex_range(self.text, self.emitted, upto) {
                 let range = usize::from(token.range.start())..usize::from(token.range.end());
@@ -343,7 +340,14 @@ impl<'a> Parser<'a> {
     }
 
     fn complete_up_to(&mut self, m: Marker, kind: SyntaxKind, limit: u32) {
-        let height = 1 + self.heights.get(m.1..).unwrap_or(&[]).iter().copied().max().unwrap_or(0);
+        let height = 1 + self
+            .heights
+            .get(m.1..)
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0);
         if height > limit {
             // Leave the children flat. Their heights collapse into one entry so that
             // the next link of a long chain does not scan them all again.
@@ -372,7 +376,14 @@ impl<'a> Parser<'a> {
     pub(crate) fn close_node(&mut self) {
         self.builder.finish_node();
         let start = self.opened.pop().unwrap_or(0).min(self.heights.len());
-        let height = 1 + self.heights.get(start..).unwrap_or(&[]).iter().copied().max().unwrap_or(0);
+        let height = 1 + self
+            .heights
+            .get(start..)
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0);
         self.heights.truncate(start);
         self.heights.push(height);
     }
@@ -429,7 +440,10 @@ impl<'a> Parser<'a> {
 
     /// `name`: an identifier or `self`, `Self`, `crate`, `super`.
     pub(crate) fn at_name(&self) -> bool {
-        matches!(self.cur(), IDENT | SELF_KW | SELF_TYPE_KW | CRATE_KW | SUPER_KW)
+        matches!(
+            self.cur(),
+            IDENT | SELF_KW | SELF_TYPE_KW | CRATE_KW | SUPER_KW
+        )
     }
 
     /// Parses a definition's name into a `NAME` node.

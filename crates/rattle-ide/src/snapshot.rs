@@ -54,7 +54,9 @@ fn ext_of(p: &Path) -> Ext {
 pub fn index_text(text: Arc<str>, ext: Ext, cfg: &Config) -> Loaded {
     let depth = cfg.max_syntax_depth;
     let t = text.clone();
-    let handle = std::thread::Builder::new().stack_size(WORKER_STACK).spawn(move || index_file(t, ext, depth));
+    let handle = std::thread::Builder::new()
+        .stack_size(WORKER_STACK)
+        .spawn(move || index_file(t, ext, depth));
     let idx = match handle.map(|h| h.join()) {
         Ok(Ok(i)) => i,
         _ => return Loaded::Skipped(NotAnalysedReason::SyntaxDepth),
@@ -75,7 +77,9 @@ fn classify(idx: crate::model::FileIndex, ext: Ext) -> Loaded {
 /// Reads and indexes one file from disk.
 pub fn load_file(path: &Path, cfg: &Config) -> Loaded {
     match std::fs::metadata(path) {
-        Ok(m) if m.len() > cfg.max_file_bytes => return Loaded::Skipped(NotAnalysedReason::TooLarge(m.len())),
+        Ok(m) if m.len() > cfg.max_file_bytes => {
+            return Loaded::Skipped(NotAnalysedReason::TooLarge(m.len()))
+        }
         Err(e) => return Loaded::Skipped(NotAnalysedReason::Unreadable(e.to_string())),
         _ => {}
     }
@@ -91,7 +95,9 @@ pub fn load_file(path: &Path, cfg: &Config) -> Loaded {
 /// Reads and indexes many files with a pool of threads.
 pub fn load_all(paths: &[PathBuf], cfg: &Config) -> Vec<Loaded> {
     let threads = if cfg.threads == 0 {
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
     } else {
         cfg.threads
     };
@@ -99,40 +105,50 @@ pub fn load_all(paths: &[PathBuf], cfg: &Config) -> Vec<Loaded> {
     let results: Vec<OnceLock<Loaded>> = (0..paths.len()).map(|_| OnceLock::new()).collect();
     std::thread::scope(|s| {
         for _ in 0..threads.min(paths.len()).max(1) {
-            let h = std::thread::Builder::new().stack_size(WORKER_STACK).spawn_scoped(s, || loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= paths.len() {
-                    break;
-                }
-                let text = match std::fs::metadata(&paths[i]) {
-                    Ok(m) if m.len() > cfg.max_file_bytes => {
-                        let _ = results[i].set(Loaded::Skipped(NotAnalysedReason::TooLarge(m.len())));
-                        continue;
+            let h = std::thread::Builder::new()
+                .stack_size(WORKER_STACK)
+                .spawn_scoped(s, || loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= paths.len() {
+                        break;
                     }
-                    Err(e) => {
-                        let _ = results[i].set(Loaded::Skipped(NotAnalysedReason::Unreadable(e.to_string())));
-                        continue;
-                    }
-                    _ => std::fs::read(&paths[i]),
-                };
-                let loaded = match text {
-                    Err(e) => Loaded::Skipped(NotAnalysedReason::Unreadable(e.to_string())),
-                    Ok(b) => match String::from_utf8(b) {
-                        Err(_) => Loaded::Skipped(NotAnalysedReason::NotUtf8),
-                        Ok(t) => {
-                            let ext = ext_of(&paths[i]);
-                            classify(index_file(Arc::from(t), ext, cfg.max_syntax_depth), ext)
+                    let text = match std::fs::metadata(&paths[i]) {
+                        Ok(m) if m.len() > cfg.max_file_bytes => {
+                            let _ = results[i]
+                                .set(Loaded::Skipped(NotAnalysedReason::TooLarge(m.len())));
+                            continue;
                         }
-                    },
-                };
-                let _ = results[i].set(loaded);
-            });
+                        Err(e) => {
+                            let _ = results[i].set(Loaded::Skipped(NotAnalysedReason::Unreadable(
+                                e.to_string(),
+                            )));
+                            continue;
+                        }
+                        _ => std::fs::read(&paths[i]),
+                    };
+                    let loaded = match text {
+                        Err(e) => Loaded::Skipped(NotAnalysedReason::Unreadable(e.to_string())),
+                        Ok(b) => match String::from_utf8(b) {
+                            Err(_) => Loaded::Skipped(NotAnalysedReason::NotUtf8),
+                            Ok(t) => {
+                                let ext = ext_of(&paths[i]);
+                                classify(index_file(Arc::from(t), ext, cfg.max_syntax_depth), ext)
+                            }
+                        },
+                    };
+                    let _ = results[i].set(loaded);
+                });
             let _ = h;
         }
     });
     results
         .into_iter()
-        .map(|c| c.into_inner().unwrap_or(Loaded::Skipped(NotAnalysedReason::Unreadable("worker failed".into()))))
+        .map(|c| {
+            c.into_inner()
+                .unwrap_or(Loaded::Skipped(NotAnalysedReason::Unreadable(
+                    "worker failed".into(),
+                )))
+        })
         .collect()
 }
 
@@ -145,6 +161,11 @@ pub struct Snapshot {
     pub skipped: Vec<NotAnalysed>,
     pub indexing_complete: bool,
     pub key: u64,
+    /// The workspace state this snapshot was built from; set by [`crate::Ide`].
+    pub state_epoch: u64,
+    /// Built from the open buffers only, while a full build is still running:
+    /// per-file answers are current, cross-file answers are incomplete.
+    pub partial: bool,
     /// Texts of open files that are not indexed (specs, proofs, build files).
     pub other_text: Arc<HashMap<PathBuf, Arc<str>>>,
     pub(crate) symbols: OnceLock<Vec<crate::features::SymbolEntry>>,
@@ -170,9 +191,16 @@ impl Snapshot {
             skipped: Vec::new(),
             indexing_complete: false,
             key: 0,
+            state_epoch: 0,
+            partial: false,
             other_text: Arc::new(HashMap::new()),
             symbols: OnceLock::new(),
         }
+    }
+
+    /// Whether `build` would reuse the tables of `prev` for `input`.
+    pub fn can_reuse(prev: &Snapshot, input: &SnapshotInput<'_>) -> bool {
+        prev.key == Self::compute_key(input) && prev.files.len() == input.table.paths.len()
     }
 
     fn compute_key(input: &SnapshotInput<'_>) -> u64 {
@@ -202,7 +230,8 @@ impl Snapshot {
         let tables = match reuse {
             Some(p) => p.tables.clone(),
             None => {
-                let skipped: HashSet<PathBuf> = input.skipped.iter().map(|s| s.path.clone()).collect();
+                let skipped: HashSet<PathBuf> =
+                    input.skipped.iter().map(|s| s.path.clone()).collect();
                 Arc::new(Tables::build(&BuildInput {
                     files: &files,
                     paths: &input.table.paths,
@@ -219,7 +248,10 @@ impl Snapshot {
                 continue;
             }
             match reuse {
-                Some(p) if matches!((&p.files[i], &files[i]), (Some(a), Some(b)) if Arc::ptr_eq(a, b)) && p.res[i].is_some() => {
+                Some(p)
+                    if matches!((&p.files[i], &files[i]), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+                        && p.res[i].is_some() =>
+                {
                     res[i] = p.res[i].clone();
                 }
                 _ => todo.push(i),
@@ -238,13 +270,18 @@ impl Snapshot {
             skipped: input.skipped,
             indexing_complete: input.indexing_complete,
             key,
+            state_epoch: 0,
+            partial: false,
             other_text: input.other_text,
             symbols: OnceLock::new(),
         }
     }
 
     pub fn ctx(&self) -> Ctx<'_> {
-        Ctx { files: &self.files, tables: &self.tables }
+        Ctx {
+            files: &self.files,
+            tables: &self.tables,
+        }
     }
 
     pub fn file(&self, id: FileId) -> Option<&Arc<FileIndex>> {
@@ -276,12 +313,19 @@ impl Snapshot {
     }
 }
 
-fn resolve_many(files: &[Option<Arc<FileIndex>>], tables: &Tables, todo: &[usize], cfg: &Config) -> Vec<FileRes> {
+pub(crate) fn resolve_many(
+    files: &[Option<Arc<FileIndex>>],
+    tables: &Tables,
+    todo: &[usize],
+    cfg: &Config,
+) -> Vec<FileRes> {
     if todo.is_empty() {
         return Vec::new();
     }
     let threads = if cfg.threads == 0 {
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
     } else {
         cfg.threads
     };
@@ -289,16 +333,20 @@ fn resolve_many(files: &[Option<Arc<FileIndex>>], tables: &Tables, todo: &[usize
     let out: Vec<OnceLock<FileRes>> = (0..todo.len()).map(|_| OnceLock::new()).collect();
     std::thread::scope(|s| {
         for _ in 0..threads.min(todo.len()).max(1) {
-            let h = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || loop {
-                let k = next.fetch_add(1, Ordering::Relaxed);
-                if k >= todo.len() {
-                    break;
-                }
-                let ctx = Ctx { files, tables };
-                let _ = out[k].set(resolve_file(&ctx, FileId(todo[k] as u32)));
-            });
+            let h = std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(s, || loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    if k >= todo.len() {
+                        break;
+                    }
+                    let ctx = Ctx { files, tables };
+                    let _ = out[k].set(resolve_file(&ctx, FileId(todo[k] as u32)));
+                });
             let _ = h;
         }
     });
-    out.into_iter().map(|c| c.into_inner().unwrap_or_default()).collect()
+    out.into_iter()
+        .map(|c| c.into_inner().unwrap_or_default())
+        .collect()
 }

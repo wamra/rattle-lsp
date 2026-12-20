@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use crate::layout::{discover, rs_in_crates, Config, Layout, NotAnalysed, NotAnalysedReason};
@@ -27,14 +27,33 @@ struct State {
     epoch: u64,
 }
 
+/// Everything a snapshot build reads from the state.
+struct Collected {
+    files: Vec<Option<Arc<FileIndex>>>,
+    table: FileTable,
+    layout: Arc<Layout>,
+    skipped: Vec<NotAnalysed>,
+    complete: bool,
+    other_text: Arc<HashMap<PathBuf, Arc<str>>>,
+}
+
 struct Shared {
     cfg: Config,
     state: Mutex<State>,
     current: RwLock<Arc<Snapshot>>,
     complete: AtomicBool,
-    /// Only one thread builds a snapshot at a time.
+    /// Only one thread builds a full snapshot at a time.
     building: Mutex<()>,
+    /// The last full snapshot built, published or not: the base of incremental builds.
+    last_full: Mutex<Option<Arc<Snapshot>>>,
+    /// Counts published snapshots.
+    generation: AtomicU64,
+    /// Runs before each full build; lets tests hold the builder.
+    hook: Mutex<Option<BuildHook>>,
 }
+
+/// A function run by a thread that is about to build a full snapshot.
+pub type BuildHook = Arc<dyn Fn() + Send + Sync>;
 
 /// A handle to the analysis of a workspace. Cloning is cheap.
 #[derive(Clone)]
@@ -66,6 +85,9 @@ impl Ide {
                 current: RwLock::new(Arc::new(Snapshot::empty())),
                 complete: AtomicBool::new(false),
                 building: Mutex::new(()),
+                last_full: Mutex::new(None),
+                generation: AtomicU64::new(0),
+                hook: Mutex::new(None),
             }),
         }
     }
@@ -81,7 +103,11 @@ impl Ide {
 
     /// The current snapshot. It never changes; call again to see later edits.
     pub fn snapshot(&self) -> Arc<Snapshot> {
-        self.shared.current.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.shared
+            .current
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Whether the initial scan of the workspace has finished.
@@ -150,57 +176,205 @@ impl Ide {
             st.complete = true;
             st.epoch += 1;
         }
-        self.rebuild();
-        self.shared.complete.store(true, Ordering::Release);
+        // The scan runs in the background, so it may wait for another build.
+        let guard = self
+            .shared
+            .building
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.build_loop(guard);
     }
 
-    /// Builds a snapshot from the current state and publishes it. When another
-    /// thread is already building, returns at once: that thread notices the
-    /// newer epoch and builds again.
-    fn rebuild(&self) {
-        let Ok(_guard) = self.shared.building.try_lock() else { return };
-        loop {
-            let (input, epoch) = {
-                let st = self.lock();
-                let n = st.table.paths.len();
-                let mut files: Vec<Option<Arc<FileIndex>>> = Vec::with_capacity(n);
-                for i in 0..n {
-                    let id = FileId(i as u32);
-                    files.push(st.overlay.get(&id).cloned().or_else(|| st.disk.get(i).cloned().flatten()));
-                }
-                let mut skipped: Vec<NotAnalysed> = st
-                    .disk_skipped
-                    .iter()
-                    .filter(|s| !st.overlay_skipped.contains_key(&s.path) && st.table.ids.get(&s.path).is_none_or(|id| !st.overlay.contains_key(id)))
-                    .cloned()
-                    .collect();
-                skipped.extend(st.overlay_skipped.iter().map(|(p, r)| NotAnalysed { path: p.clone(), reason: r.clone() }));
-                (
-                    (
-                        files,
-                        st.table.clone(),
-                        st.layout.clone(),
-                        skipped,
-                        st.complete,
-                        Arc::new(st.other_text.clone()),
-                    ),
-                    st.epoch,
-                )
-            };
-            let (files, table, layout, skipped, complete, other_text) = input;
-            let prev = self.snapshot();
-            let snap = Snapshot::build(
-                Some(&prev),
-                SnapshotInput { files, table: &table, layout, skipped, indexing_complete: complete, other_text },
-                &self.shared.cfg,
-            );
-            let st = self.lock();
-            if st.epoch == epoch {
-                *self.shared.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(snap);
+    /// The pieces of a snapshot build, read from the state in one step.
+    fn collect(&self, partial: bool) -> (Collected, u64) {
+        let st = self.lock();
+        let n = st.table.paths.len();
+        let mut files: Vec<Option<Arc<FileIndex>>> = Vec::with_capacity(n);
+        for i in 0..n {
+            let id = FileId(i as u32);
+            let overlay = st.overlay.get(&id).cloned();
+            files.push(if partial {
+                overlay
+            } else {
+                overlay.or_else(|| st.disk.get(i).cloned().flatten())
+            });
+        }
+        let mut skipped: Vec<NotAnalysed> = if partial {
+            Vec::new()
+        } else {
+            st.disk_skipped
+                .iter()
+                .filter(|s| {
+                    !st.overlay_skipped.contains_key(&s.path)
+                        && st
+                            .table
+                            .ids
+                            .get(&s.path)
+                            .is_none_or(|id| !st.overlay.contains_key(id))
+                })
+                .cloned()
+                .collect()
+        };
+        skipped.extend(st.overlay_skipped.iter().map(|(p, r)| NotAnalysed {
+            path: p.clone(),
+            reason: r.clone(),
+        }));
+        let c = Collected {
+            files,
+            table: st.table.clone(),
+            layout: st.layout.clone(),
+            skipped,
+            complete: st.complete && !partial,
+            other_text: Arc::new(st.other_text.clone()),
+        };
+        (c, st.epoch)
+    }
+
+    fn build_from(
+        &self,
+        c: Collected,
+        prev: Option<&Snapshot>,
+        epoch: u64,
+        partial: bool,
+    ) -> Arc<Snapshot> {
+        let Collected {
+            files,
+            table,
+            layout,
+            skipped,
+            complete,
+            other_text,
+        } = c;
+        let mut snap = Snapshot::build(
+            prev,
+            SnapshotInput {
+                files,
+                table: &table,
+                layout,
+                skipped,
+                indexing_complete: complete,
+                other_text,
+            },
+            &self.shared.cfg,
+        );
+        snap.state_epoch = epoch;
+        snap.partial = partial;
+        Arc::new(snap)
+    }
+
+    /// Makes `snap` the current snapshot unless a newer one is already there.
+    /// At equal epochs a full snapshot replaces a partial one, never the reverse.
+    fn publish(&self, snap: Arc<Snapshot>) {
+        let complete = snap.indexing_complete && !snap.partial;
+        {
+            let mut cur = self
+                .shared
+                .current
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            let newer = snap.state_epoch > cur.state_epoch
+                || (snap.state_epoch == cur.state_epoch && (!snap.partial || cur.partial));
+            if !newer {
                 return;
             }
-            // Edits arrived while building: go round again.
+            *cur = snap;
         }
+        self.shared.generation.fetch_add(1, Ordering::AcqRel);
+        if complete {
+            self.shared.complete.store(true, Ordering::Release);
+        }
+    }
+
+    /// Builds full snapshots until one reflects the latest state, then
+    /// publishes it. The build lock is released while the state lock is held,
+    /// so an edit either bumps the epoch before the final check (and the loop
+    /// goes round again) or finds the lock free and builds itself.
+    fn build_loop(&self, guard: MutexGuard<'_, ()>) {
+        let mut guard = Some(guard);
+        loop {
+            let (c, epoch) = self.collect(false);
+            let hook = self
+                .shared
+                .hook
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(h) = hook {
+                h();
+            }
+            let prev = self
+                .shared
+                .last_full
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let snap = self.build_from(c, prev.as_deref(), epoch, false);
+            *self
+                .shared
+                .last_full
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(snap.clone());
+            let st = self.lock();
+            if st.epoch == epoch {
+                self.publish(snap);
+                drop(guard.take());
+                return;
+            }
+            // Edits arrived while building: go round again, from this build.
+        }
+    }
+
+    /// After an edit: builds and publishes a full snapshot when no other
+    /// thread is building. Otherwise publishes at once a snapshot that is
+    /// current for every open file (the whole workspace when the tables of the
+    /// last full build still apply, else the open buffers alone); the busy
+    /// builder is certain to go round again and add the rest.
+    fn rebuild(&self) {
+        match self.shared.building.try_lock() {
+            Ok(g) => self.build_loop(g),
+            Err(TryLockError::Poisoned(p)) => self.build_loop(p.into_inner()),
+            Err(TryLockError::WouldBlock) => self.publish_quick(),
+        }
+    }
+
+    fn publish_quick(&self) {
+        let (c, epoch) = self.collect(false);
+        let last = self
+            .shared
+            .last_full
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(prev) = last {
+            let input = SnapshotInput {
+                files: c.files.clone(),
+                table: &c.table,
+                layout: c.layout.clone(),
+                skipped: c.skipped.clone(),
+                indexing_complete: c.complete,
+                other_text: c.other_text.clone(),
+            };
+            if Snapshot::can_reuse(&prev, &input) {
+                let snap = self.build_from(c, Some(&prev), epoch, false);
+                self.publish(snap);
+                return;
+            }
+        }
+        let (c, epoch) = self.collect(true);
+        let snap = self.build_from(c, None, epoch, true);
+        self.publish(snap);
+    }
+
+    /// Replaces the function run before each full build. For tests.
+    #[doc(hidden)]
+    pub fn set_build_hook(&self, hook: Option<BuildHook>) {
+        *self.shared.hook.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+
+    /// Counts the snapshots published so far; it changes whenever
+    /// [`Ide::snapshot`] would return something new.
+    pub fn generation(&self) -> u64 {
+        self.shared.generation.load(Ordering::Acquire)
     }
 
     /// Sets the text of an open file; `None` means the file was closed and
@@ -212,21 +386,29 @@ impl Ide {
                 let id = st.table.intern(path);
                 match text {
                     Some(t) => {
-                        let ext = if path.extension().is_some_and(|e| e == "rs") { Ext::Rs } else { Ext::Rt };
-                        match index_text(t, ext, &self.shared.cfg) {
+                        let ext = if path.extension().is_some_and(|e| e == "rs") {
+                            Ext::Rs
+                        } else {
+                            Ext::Rt
+                        };
+                        match index_text(t.clone(), ext, &self.shared.cfg) {
                             Loaded::Indexed(i) => {
                                 st.overlay.insert(id, i);
                                 st.overlay_skipped.remove(path);
+                                st.other_text.remove(path);
                             }
                             Loaded::Skipped(reason) => {
                                 st.overlay.remove(&id);
                                 st.overlay_skipped.insert(path.to_path_buf(), reason);
+                                // Kept so that a rename can scan the open text for names.
+                                st.other_text.insert(path.to_path_buf(), t);
                             }
                         }
                     }
                     None => {
                         st.overlay.remove(&id);
                         st.overlay_skipped.remove(path);
+                        st.other_text.remove(path);
                     }
                 }
             } else {
@@ -265,6 +447,9 @@ impl Ide {
     pub fn open_index(&self, path: &Path) -> Option<Arc<FileIndex>> {
         let st = self.lock();
         let id = *st.table.ids.get(path)?;
-        st.overlay.get(&id).cloned().or_else(|| st.disk.get(id.0 as usize).cloned().flatten())
+        st.overlay
+            .get(&id)
+            .cloned()
+            .or_else(|| st.disk.get(id.0 as usize).cloned().flatten())
     }
 }

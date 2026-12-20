@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rattle_ide::{rename_blockers, BlockerKind, Config, Confidence, Ide, SymKind};
+use rattle_ide::{rename_blockers, BlockerKind, Confidence, Config, Ide, SymKind};
 
 const LIB: &str = "pub mod shapes;
 
@@ -51,14 +51,21 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        let root = std::env::temp_dir().join(format!("rattle-ide-ws-{}-{}", name, std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("rattle-ide-ws-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let f = Fixture { root: root.clone(), ide: Ide::new(Config::default()) };
+        let f = Fixture {
+            root: root.clone(),
+            ide: Ide::new(Config::default()),
+        };
         f.write("MODULE.bazel", "module(name = \"w\")\n");
         f.write("lib/base/BUILD.bazel", "rattle_library(name = \"base\")\n");
         f.write("lib/base/src/lib.rt", LIB);
         f.write("lib/base/src/shapes.rt", SHAPES);
-        f.write("app/BUILD.bazel", "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n");
+        f.write(
+            "app/BUILD.bazel",
+            "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n",
+        );
         f.write("app/src/main.rt", MAIN);
         f.ide.scan_blocking(&[root]);
         f
@@ -83,7 +90,10 @@ impl Drop for Fixture {
 
 /// The offset of the `n`th (from 0) occurrence of `needle`.
 fn at(text: &str, needle: &str, n: usize) -> u32 {
-    text.match_indices(needle).nth(n).unwrap_or_else(|| panic!("{needle:?} #{n} not in text")).0 as u32
+    text.match_indices(needle)
+        .nth(n)
+        .unwrap_or_else(|| panic!("{needle:?} #{n} not in text"))
+        .0 as u32
 }
 
 fn text_of(p: &Path, span: rattle_ide::Span) -> String {
@@ -119,7 +129,10 @@ fn references_include_every_use() {
     let snap = f.ide.snapshot();
     let lib = f.path("lib/base/src/lib.rt");
     let refs = snap.references(&lib, at(LIB, "double", 0), true);
-    let in_main = refs.iter().filter(|r| r.loc.path == f.path("app/src/main.rt")).count();
+    let in_main = refs
+        .iter()
+        .filter(|r| r.loc.path == f.path("app/src/main.rt"))
+        .count();
     assert_eq!(in_main, 3, "{refs:?}");
     assert!(refs.iter().any(|r| r.loc.path == lib));
     assert!(refs.iter().all(|r| r.confidence == Confidence::Exact));
@@ -137,20 +150,32 @@ fn a_method_call_is_a_candidate() {
     let shapes = f.path("lib/base/src/shapes.rt");
     let refs = snap.references(&shapes, at(SHAPES, "get", 0), false);
     assert!(
-        refs.iter().any(|r| r.loc.path == main && r.confidence == Confidence::Candidate),
+        refs.iter()
+            .any(|r| r.loc.path == main && r.confidence == Confidence::Candidate),
         "{refs:?}"
     );
     let def = snap.def_at(&shapes, at(SHAPES, "get", 0)).unwrap();
     let blockers = rename_blockers(&snap, def);
-    assert!(blockers.iter().any(|b| b.kind == BlockerKind::CandidateReference), "{blockers:?}");
+    assert!(
+        blockers
+            .iter()
+            .any(|b| b.kind == BlockerKind::CandidateReference),
+        "{blockers:?}"
+    );
 }
 
 #[test]
 fn hover_shows_signature_docs_and_contract() {
     let f = Fixture::new("hover");
     let snap = f.ide.snapshot();
-    let h = snap.hover(&f.path("app/src/main.rt"), at(MAIN, "double", 1)).unwrap();
-    assert!(h.markdown.contains("pub fn double(x: u32) -> u32"), "{}", h.markdown);
+    let h = snap
+        .hover(&f.path("app/src/main.rt"), at(MAIN, "double", 1))
+        .unwrap();
+    assert!(
+        h.markdown.contains("pub fn double(x: u32) -> u32"),
+        "{}",
+        h.markdown
+    );
     assert!(h.markdown.contains("Twice the number."), "{}", h.markdown);
     assert!(h.markdown.contains("requires { x > 0 }"), "{}", h.markdown);
     assert!(!h.markdown.to_lowercase().contains("candidate"));
@@ -160,7 +185,11 @@ fn hover_shows_signature_docs_and_contract() {
     f.ide.set_file(&main, Some(Arc::from(text.as_str())));
     let snap = f.ide.snapshot();
     let h = snap.hover(&main, at(&text, ".get", 0) + 1).unwrap();
-    assert!(h.markdown.to_lowercase().contains("candidate"), "{}", h.markdown);
+    assert!(
+        h.markdown.to_lowercase().contains("candidate"),
+        "{}",
+        h.markdown
+    );
 }
 
 #[test]
@@ -168,7 +197,11 @@ fn workspace_symbols_are_fuzzy_and_capped() {
     let f = Fixture::new("ws");
     let snap = f.ide.snapshot();
     let hits = snap.workspace_symbols("dbl", 10);
-    assert!(hits.iter().any(|s| s.name == "double" && s.kind == SymKind::Function), "{hits:?}");
+    assert!(
+        hits.iter()
+            .any(|s| s.name == "double" && s.kind == SymKind::Function),
+        "{hits:?}"
+    );
     let all = snap.workspace_symbols("", 2);
     assert!(all.len() <= 2);
     let hits = snap.workspace_symbols("Point", 10);
@@ -180,10 +213,19 @@ fn document_symbols_nest_members() {
     let f = Fixture::new("syms");
     let snap = f.ide.snapshot();
     let syms = snap.document_symbols(&f.path("lib/base/src/shapes.rt"));
-    let point = syms.iter().find(|s| s.name == "Point" && s.kind == SymKind::Struct).unwrap();
-    assert!(point.children.iter().any(|c| c.name == "x" && c.kind == SymKind::Field));
+    let point = syms
+        .iter()
+        .find(|s| s.name == "Point" && s.kind == SymKind::Struct)
+        .unwrap();
+    assert!(point
+        .children
+        .iter()
+        .any(|c| c.name == "x" && c.kind == SymKind::Field));
     let imp = syms.iter().find(|s| s.kind == SymKind::Impl).unwrap();
-    assert!(imp.children.iter().any(|c| c.name == "new" && c.kind == SymKind::Method));
+    assert!(imp
+        .children
+        .iter()
+        .any(|c| c.name == "new" && c.kind == SymKind::Method));
 }
 
 #[test]
@@ -195,7 +237,10 @@ fn call_hierarchy_follows_calls_across_files() {
     assert_eq!(items.len(), 1);
     let incoming = snap.incoming_calls(&items[0]);
     let names: Vec<&str> = incoming.iter().map(|e| e.item.name.as_str()).collect();
-    assert!(names.contains(&"main") && names.contains(&"helper"), "{names:?}");
+    assert!(
+        names.contains(&"main") && names.contains(&"helper"),
+        "{names:?}"
+    );
     let helper = incoming.iter().find(|e| e.item.name == "helper").unwrap();
     assert_eq!(helper.call_sites.len(), 1);
     // And back down from `main`.
@@ -203,7 +248,10 @@ fn call_hierarchy_follows_calls_across_files() {
     let items = snap.prepare_call_hierarchy(&main, at(MAIN, "main", 0));
     let outgoing = snap.outgoing_calls(&items[0]);
     let names: Vec<&str> = outgoing.iter().map(|e| e.item.name.as_str()).collect();
-    assert!(names.contains(&"helper") && names.contains(&"double") && names.contains(&"new"), "{names:?}");
+    assert!(
+        names.contains(&"helper") && names.contains(&"double") && names.contains(&"new"),
+        "{names:?}"
+    );
 }
 
 #[test]
@@ -211,16 +259,27 @@ fn edits_reindex_one_file() {
     let f = Fixture::new("edit");
     let main = f.path("app/src/main.rt");
     let before = f.ide.snapshot();
-    let renamed = MAIN.replace("fn helper", "fn assist").replace("helper(", "assist(");
+    let renamed = MAIN
+        .replace("fn helper", "fn assist")
+        .replace("helper(", "assist(");
     f.ide.set_file(&main, Some(Arc::from(renamed.as_str())));
     let after = f.ide.snapshot();
     assert!(!Arc::ptr_eq(&before, &after));
-    assert!(after.workspace_symbols("assist", 5).iter().any(|s| s.name == "assist"));
-    assert!(!after.workspace_symbols("helper", 5).iter().any(|s| s.name == "helper"));
+    assert!(after
+        .workspace_symbols("assist", 5)
+        .iter()
+        .any(|s| s.name == "assist"));
+    assert!(!after
+        .workspace_symbols("helper", 5)
+        .iter()
+        .any(|s| s.name == "helper"));
     // Closing the buffer goes back to the disk text.
     f.ide.set_file(&main, None);
     let back = f.ide.snapshot();
-    assert!(back.workspace_symbols("helper", 5).iter().any(|s| s.name == "helper"));
+    assert!(back
+        .workspace_symbols("helper", 5)
+        .iter()
+        .any(|s| s.name == "helper"));
 }
 
 #[test]
@@ -244,15 +303,26 @@ fn rename_blockers_report_textual_mentions_and_unresolved_uses() {
     let def = snap.def_at(&lib, at(LIB, "double", 0)).unwrap();
     let blockers = rename_blockers(&snap, def);
     assert!(
-        blockers.iter().any(|b| matches!(b.kind, BlockerKind::TextualMention(_)) && b.path.as_deref() == Some(main.as_path())),
+        blockers
+            .iter()
+            .any(|b| matches!(b.kind, BlockerKind::TextualMention(_))
+                && b.path.as_deref() == Some(main.as_path())),
         "{blockers:?}"
     );
-    assert!(blockers.iter().any(|b| b.kind == BlockerKind::UnresolvedSameName), "{blockers:?}");
+    assert!(
+        blockers
+            .iter()
+            .any(|b| b.kind == BlockerKind::UnresolvedSameName),
+        "{blockers:?}"
+    );
     // A plain item with only exact uses has no use-site blockers.
     let helper = snap.def_at(&main, at(&text, "helper", 1)).unwrap();
     let blockers = rename_blockers(&snap, helper);
     assert!(
-        !blockers.iter().any(|b| matches!(b.kind, BlockerKind::CandidateReference | BlockerKind::UnresolvedSameName)),
+        !blockers.iter().any(|b| matches!(
+            b.kind,
+            BlockerKind::CandidateReference | BlockerKind::UnresolvedSameName
+        )),
         "{blockers:?}"
     );
 }
@@ -263,7 +333,7 @@ fn indexing_flag_goes_up_after_the_scan() {
     let ide = Ide::new(Config::default());
     // Before any scan the flag is down.
     assert!(!ide.indexing_complete());
-    ide.scan_blocking(&[f.root.clone()]);
+    ide.scan_blocking(std::slice::from_ref(&f.root));
     assert!(ide.indexing_complete());
 }
 
@@ -302,7 +372,8 @@ fn truncated_files_never_panic() {
     }
     // Offsets past the end and inside multi-byte characters are tolerated too.
     let p = f.path("app/src/main.rt");
-    f.ide.set_file(&p, Some(Arc::from("fn \u{e9}\u{e9}() {}\n")));
+    f.ide
+        .set_file(&p, Some(Arc::from("fn \u{e9}\u{e9}() {}\n")));
     let snap = f.ide.snapshot();
     for off in 0..40 {
         snap.definition(&p, off);

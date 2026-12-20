@@ -1,12 +1,12 @@
 //! Token trees, attributes, contract clauses and AnTT text.
 
 use super::macro_text::Finder;
+use super::to_size;
 use super::types::PathMode;
 use super::Parser;
-use super::to_size;
 use crate::lexer;
-use rowan::TextRange;
 use crate::syntax_kind::SyntaxKind::*;
+use rowan::TextRange;
 
 /// Brackets nest as nodes only this deep; deeper ones are plain tokens.
 const MAX_TREE_DEPTH: usize = 256;
@@ -89,7 +89,10 @@ impl Parser<'_> {
             return;
         };
         if let Some(message) = tok.msg {
-            self.error_at(TextRange::new(to_size(tok.start), to_size(tok.end)), message);
+            self.error_at(
+                TextRange::new(to_size(tok.start), to_size(tok.end)),
+                message,
+            );
         }
     }
 
@@ -143,9 +146,12 @@ impl Parser<'_> {
     /// A hint holds none of these, so it can't hide code or a contract.
     fn at_stray(&self, i: usize) -> bool {
         let kind = self.nth(i);
-        let delimiter = matches!(kind, EOF | ERROR_TOKEN | L_BRACK | L_CURLY | R_CURLY | POUND);
-        let prefix = matches!(self.nth(i + 1), STRING | CHAR)
-            && !matches!(kind, EQ | L_PAREN | COMMA);
+        let delimiter = matches!(
+            kind,
+            EOF | ERROR_TOKEN | L_BRACK | L_CURLY | R_CURLY | POUND
+        );
+        let prefix =
+            matches!(self.nth(i + 1), STRING | CHAR) && !matches!(kind, EQ | L_PAREN | COMMA);
         let word = self.nth_text(i);
         let real = matches!(word, "derive" | "global_allocator" | "test");
         let mark = matches!(word, "never_panics" | "partial" | "total" | "unconfined");
@@ -248,7 +254,11 @@ impl Parser<'_> {
         };
         let m = self.start();
         let limit = self.limit();
-        let bounded = self.text.as_bytes().get(..limit).unwrap_or(self.text.as_bytes());
+        let bounded = self
+            .text
+            .as_bytes()
+            .get(..limit)
+            .unwrap_or(self.text.as_bytes());
         match antt_end(bounded, open.start) {
             None => {
                 // AnTT text that never ends: report it at its brace, and read as far
@@ -263,10 +273,7 @@ impl Parser<'_> {
                 let inner = self.text.as_bytes().get(open.start..end).unwrap_or(&[]);
                 if !matches!(after, Some(b'\n' | b'\r')) && inner.contains(&b'\n') {
                     let range = TextRange::new(to_size(open.start), to_size(open.end));
-                    self.error_at(
-                        range,
-                        "antt text of several lines must start below its `{`",
-                    );
+                    self.error_at(range, "antt text of several lines must start below its `{`");
                 }
                 let target = self.align_close(end);
                 while self.pos < target {
@@ -314,8 +321,12 @@ impl Parser<'_> {
             end,
             msg: None,
         });
-        self.toks
-            .extend(after.into_iter().filter(|t| !t.kind.is_trivia()).map(to_tok));
+        self.toks.extend(
+            after
+                .into_iter()
+                .filter(|t| !t.kind.is_trivia())
+                .map(to_tok),
+        );
         at
     }
 }
@@ -398,12 +409,26 @@ fn antt_step(mode: Mode, first: u8, second: u8, third: u8, literal: usize) -> (M
             if first == b'{' && second == b'-' {
                 (Mode::Block(outer + 1), 1)
             } else if first == b'-' && second == b'}' {
-                (if outer == 0 { Mode::Gap } else { Mode::Block(outer - 1) }, 1)
+                (
+                    if outer == 0 {
+                        Mode::Gap
+                    } else {
+                        Mode::Block(outer - 1)
+                    },
+                    1,
+                )
             } else {
                 (Mode::Block(outer), 0)
             }
         }
-        Mode::Line => (if first == b'\n' { Mode::Gap } else { Mode::Line }, 0),
+        Mode::Line => (
+            if first == b'\n' {
+                Mode::Gap
+            } else {
+                Mode::Line
+            },
+            0,
+        ),
         Mode::Str => {
             if first == b'\n' || first == b'"' {
                 (Mode::Gap, 0)

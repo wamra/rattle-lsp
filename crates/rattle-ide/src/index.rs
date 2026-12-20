@@ -71,8 +71,11 @@ struct Builder<'a> {
 pub fn index_file(text: Arc<str>, ext: Ext, max_depth: u32) -> FileIndex {
     let parse = rattle_syntax::parse(&text);
     let root = parse.syntax();
-    let errors: Vec<(Span, String)> =
-        parse.errors().iter().map(|e| (span(e.range), e.message.clone())).collect();
+    let errors: Vec<(Span, String)> = parse
+        .errors()
+        .iter()
+        .map(|e| (span(e.range), e.message.clone()))
+        .collect();
     let len = text.len() as u32;
     let t = text.clone();
     let mut b = Builder {
@@ -147,11 +150,26 @@ impl<'a> Builder<'a> {
             if d.kind.is_local() {
                 continue;
             }
-            (d.kind as u8, d.vis as u8, d.parent, d.scope, d.flags, d.body_scope).hash(&mut h);
+            (
+                d.kind as u8,
+                d.vis as u8,
+                d.parent,
+                d.scope,
+                d.flags,
+                d.body_scope,
+            )
+                .hash(&mut h);
             o.slice(d.name).hash(&mut h);
         }
         for s in &o.scopes {
-            (s.kind as u8, s.parent, s.owner, s.incomplete_macro, s.incomplete_derive).hash(&mut h);
+            (
+                s.kind as u8,
+                s.parent,
+                s.owner,
+                s.incomplete_macro,
+                s.incomplete_derive,
+            )
+                .hash(&mut h);
         }
         let seg_names = |h: &mut DefaultHasher, p: &PathRec| {
             p.global.hash(h);
@@ -187,13 +205,26 @@ impl<'a> Builder<'a> {
 
     // ---- definitions ----
 
-    fn add_def(&mut self, kind: DefKind, name: Option<&SyntaxNode>, range: Span, vis: Vis, flags: u16) -> u32 {
+    fn add_def(
+        &mut self,
+        kind: DefKind,
+        name: Option<&SyntaxNode>,
+        range: Span,
+        vis: Vis,
+        flags: u16,
+    ) -> u32 {
         let idx = self.out.defs.len() as u32;
         let member = matches!(
             self.out.defs.get(self.parent as usize).map(|d| d.kind),
-            Some(DefKind::Impl | DefKind::Trait | DefKind::Enum | DefKind::Struct | DefKind::Variant)
+            Some(
+                DefKind::Impl | DefKind::Trait | DefKind::Enum | DefKind::Struct | DefKind::Variant
+            )
         );
-        let flags = if member && !kind.is_local() { flags | flags::MEMBER } else { flags };
+        let flags = if member && !kind.is_local() {
+            flags | flags::MEMBER
+        } else {
+            flags
+        };
         self.out.defs.push(Def {
             kind,
             vis,
@@ -312,7 +343,12 @@ impl<'a> Builder<'a> {
         let mut path = None;
         for a in item.children().filter(|c| c.kind() == ATTR) {
             self.attr(&a);
-            let t: String = a.text().to_string().chars().filter(|c| !c.is_whitespace()).collect();
+            let t: String = a
+                .text()
+                .to_string()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
             if t.contains("macro_export") {
                 fl |= flags::EXPORTED;
             }
@@ -332,7 +368,10 @@ impl<'a> Builder<'a> {
         for el in n.descendants_with_tokens() {
             if let rowan::NodeOrToken::Token(t) = el {
                 if t.kind() == IDENT {
-                    self.out.mentions.push(Mention { span: span(t.text_range()), kind });
+                    self.out.mentions.push(Mention {
+                        span: span(t.text_range()),
+                        kind,
+                    });
                 }
             }
         }
@@ -347,7 +386,11 @@ impl<'a> Builder<'a> {
         let (fl, path_attr) = self.attr_flags(n);
         // Items start a new context: locals of an enclosing body are not visible,
         // generics of an enclosing impl or trait are.
-        let saved_locals = if self.in_member { None } else { Some(std::mem::take(&mut self.locals)) };
+        let saved_locals = if self.in_member {
+            None
+        } else {
+            Some(std::mem::take(&mut self.locals))
+        };
         let saved_labels = std::mem::take(&mut self.labels);
         let locals_mark = self.locals.len();
         let saved_member = self.in_member;
@@ -365,7 +408,7 @@ impl<'a> Builder<'a> {
             MODULE => self.module_item(n, range, vis, fl, path_attr),
             USE => {
                 if let Some(t) = child_of(n, USE_TREE) {
-                    self.use_tree(&t, Vec::new(), vis, n);
+                    self.use_tree(&t, Vec::new(), vis);
                 }
             }
             EXTERN_CRATE => {
@@ -383,7 +426,13 @@ impl<'a> Builder<'a> {
             }
             MACRO_RULES => {
                 let name = child_of(n, NAME);
-                self.add_def(DefKind::Macro, name.as_ref(), range, vis, fl & flags::EXPORTED);
+                self.add_def(
+                    DefKind::Macro,
+                    name.as_ref(),
+                    range,
+                    vis,
+                    fl & flags::EXPORTED,
+                );
                 if let Some(tt) = child_of(n, TOKEN_TREE) {
                     self.mentions(&tt, MentionKind::TokenTree);
                 }
@@ -400,7 +449,10 @@ impl<'a> Builder<'a> {
             _ => {}
         }
         self.fix_signature(n, defs_before, range);
-        if n.children().any(|a| a.kind() == ATTR && child_of(&a, PATH).is_some_and(|p| p.text().to_string().trim() == "derive")) {
+        if n.children().any(|a| {
+            a.kind() == ATTR
+                && child_of(&a, PATH).is_some_and(|p| p.text().to_string().trim() == "derive")
+        }) {
             if let Some(d) = self.out.defs.get_mut(defs_before) {
                 if d.range == range && !d.kind.is_local() {
                     d.flags |= flags::HAS_DERIVE;
@@ -433,10 +485,22 @@ impl<'a> Builder<'a> {
         self.ctx_def = oc;
     }
 
-    fn module_item(&mut self, n: &SyntaxNode, range: Span, vis: Vis, fl: u16, path_attr: Option<String>) {
+    fn module_item(
+        &mut self,
+        n: &SyntaxNode,
+        range: Span,
+        vis: Vis,
+        fl: u16,
+        path_attr: Option<String>,
+    ) {
         let name = child_of(n, NAME);
         let list = child_of(n, ITEM_LIST);
-        let fl = fl & flags::PRELUDE | if list.is_none() { flags::OUT_OF_LINE } else { 0 };
+        let fl = fl & flags::PRELUDE
+            | if list.is_none() {
+                flags::OUT_OF_LINE
+            } else {
+                0
+            };
         let d = self.add_def(DefKind::Module, name.as_ref(), range, vis, fl);
         match list {
             None => self.out.mod_decls.push(ModDecl { def: d, path_attr }),
@@ -489,8 +553,13 @@ impl<'a> Builder<'a> {
             match c.kind() {
                 SELF_PARAM => {
                     if let Some(nm) = child_of(&c, NAME) {
-                        let d = self.add_def(DefKind::Param, Some(&nm), node_span(&c), Vis::Private, 0);
-                        self.locals.push(Local { name: node_span(&nm), def: d, ns: ns::VALUES });
+                        let d =
+                            self.add_def(DefKind::Param, Some(&nm), node_span(&c), Vis::Private, 0);
+                        self.locals.push(Local {
+                            name: node_span(&nm),
+                            def: d,
+                            ns: ns::VALUES,
+                        });
                     }
                     for t in c.children() {
                         if t.kind() != NAME {
@@ -515,7 +584,9 @@ impl<'a> Builder<'a> {
     }
 
     fn generics(&mut self, n: &SyntaxNode) {
-        let Some(list) = child_of(n, GENERIC_PARAM_LIST) else { return };
+        let Some(list) = child_of(n, GENERIC_PARAM_LIST) else {
+            return;
+        };
         for p in list.children() {
             match p.kind() {
                 TYPE_PARAM | CONST_PARAM | LEVEL_PARAM => {
@@ -526,7 +597,11 @@ impl<'a> Builder<'a> {
                             (DefKind::ConstParam, ns::TYPES | ns::VALUES)
                         };
                         let d = self.add_def(kind, Some(&nm), node_span(&p), Vis::Private, 0);
-                        self.locals.push(Local { name: node_span(&nm), def: d, ns: nsm });
+                        self.locals.push(Local {
+                            name: node_span(&nm),
+                            def: d,
+                            ns: nsm,
+                        });
                     }
                 }
                 _ => {}
@@ -548,7 +623,13 @@ impl<'a> Builder<'a> {
     fn struct_item(&mut self, n: &SyntaxNode, range: Span, vis: Vis) {
         let name = child_of(n, NAME);
         let value = child_of(n, RECORD_FIELD_LIST).is_none();
-        let d = self.add_def(DefKind::Struct, name.as_ref(), range, vis, if value { flags::VALUE_CTOR } else { 0 });
+        let d = self.add_def(
+            DefKind::Struct,
+            name.as_ref(),
+            range,
+            vis,
+            if value { flags::VALUE_CTOR } else { 0 },
+        );
         let (op, oc) = (self.parent, self.ctx_def);
         self.parent = d;
         self.ctx_def = d;
@@ -603,7 +684,13 @@ impl<'a> Builder<'a> {
                             continue;
                         }
                         let vn = child_of(&v, NAME);
-                        let vd = self.add_def(DefKind::Variant, vn.as_ref(), node_span(&v), Vis::Public, 0);
+                        let vd = self.add_def(
+                            DefKind::Variant,
+                            vn.as_ref(),
+                            node_span(&v),
+                            Vis::Public,
+                            0,
+                        );
                         let ovp = self.parent;
                         self.parent = vd;
                         for f in v.children() {
@@ -663,7 +750,11 @@ impl<'a> Builder<'a> {
             [a] => (None, Some(a.clone())),
             _ => (None, None),
         };
-        let mut info = ImplInfo { def: d, self_path: NONE, trait_path: NONE };
+        let mut info = ImplInfo {
+            def: d,
+            self_path: NONE,
+            trait_path: NONE,
+        };
         for (ty, is_self) in [(trait_ty, false), (self_ty, true)] {
             let Some(ty) = ty else { continue };
             let before = self.out.paths.len() as u32;
@@ -697,7 +788,7 @@ impl<'a> Builder<'a> {
 
     // ---- use trees ----
 
-    fn use_tree(&mut self, t: &SyntaxNode, prefix: Vec<u32>, vis: Vis, use_node: &SyntaxNode) {
+    fn use_tree(&mut self, t: &SyntaxNode, prefix: Vec<u32>, vis: Vis) {
         if !self.enter() {
             return;
         }
@@ -707,7 +798,9 @@ impl<'a> Builder<'a> {
             let (list, g) = flatten_path(&p);
             global = g;
             for seg in list {
-                let Some(nr) = seg.and_then(|s| child_of(&s, NAME_REF)) else { continue };
+                let Some(nr) = seg.and_then(|s| child_of(&s, NAME_REF)) else {
+                    continue;
+                };
                 let idx = self.out.refs.len() as u32;
                 self.out.refs.push(Ref {
                     span: node_span(&nr),
@@ -728,7 +821,7 @@ impl<'a> Builder<'a> {
         let rename = child_of(t, RENAME);
         if let Some(list) = sub {
             for c in list.children().filter(|c| c.kind() == USE_TREE) {
-                self.use_tree(&c, segs.clone(), vis, use_node);
+                self.use_tree(&c, segs.clone(), vis);
             }
         } else if !segs.is_empty() {
             let (kind, alias, underscore) = if is_glob {
@@ -742,8 +835,17 @@ impl<'a> Builder<'a> {
                     None => (None, false),
                 };
                 let last = segs.last().copied().unwrap_or(0);
-                let is_self = self.out.slice(self.out.refs[last as usize].span) == "self" && segs.len() > 1;
-                (if is_self { ImportKind::SelfImport } else { ImportKind::Single }, alias, underscore)
+                let is_self =
+                    self.out.slice(self.out.refs[last as usize].span) == "self" && segs.len() > 1;
+                (
+                    if is_self {
+                        ImportKind::SelfImport
+                    } else {
+                        ImportKind::Single
+                    },
+                    alias,
+                    underscore,
+                )
             };
             let path_idx = self.out.paths.len() as u32;
             for (i, &r) in segs.iter().enumerate() {
@@ -785,7 +887,10 @@ impl<'a> Builder<'a> {
         self.locals
             .iter()
             .rev()
-            .find(|l| l.ns & mask != 0 && self.text.get(l.name.start as usize..l.name.end as usize) == Some(name))
+            .find(|l| {
+                l.ns & mask != 0
+                    && self.text.get(l.name.start as usize..l.name.end as usize) == Some(name)
+            })
             .map(|l| l.def)
     }
 
@@ -821,7 +926,11 @@ impl<'a> Builder<'a> {
                         });
                     } else {
                         let d = self.add_def(kind, Some(&nm), node_span(p), Vis::Private, 0);
-                        binds.push(Local { name: node_span(&nm), def: d, ns: ns::VALUES });
+                        binds.push(Local {
+                            name: node_span(&nm),
+                            def: d,
+                            ns: ns::VALUES,
+                        });
                     }
                 }
                 for c in p.children() {
@@ -859,7 +968,13 @@ impl<'a> Builder<'a> {
         self.leave();
     }
 
-    fn record_pat_field(&mut self, f: &SyntaxNode, rec: u32, binds: &mut Vec<Local>, kind: DefKind) {
+    fn record_pat_field(
+        &mut self,
+        f: &SyntaxNode,
+        rec: u32,
+        binds: &mut Vec<Local>,
+        kind: DefKind,
+    ) {
         if f.kind() != RECORD_PAT_FIELD {
             self.pat_or_visit(f, binds, kind);
             return;
@@ -911,13 +1026,20 @@ impl<'a> Builder<'a> {
             local: NONE,
             aux,
             scope: self.scope,
-            flags: if kind == RefKind::Method { ref_flags::CALL } else { 0 },
+            flags: if kind == RefKind::Method {
+                ref_flags::CALL
+            } else {
+                0
+            },
         });
     }
 
     fn label_decl(&mut self, n: &SyntaxNode) -> Option<(Span, u32)> {
         let l = child_of(n, LABEL)?;
-        let tok = l.children_with_tokens().filter_map(|e| e.into_token()).find(|t| t.kind() == LIFETIME)?;
+        let tok = l
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == LIFETIME)?;
         let sp = span(tok.text_range());
         let d = self.add_def_span(DefKind::Label, sp, node_span(&l));
         Some((sp, d))
@@ -1267,11 +1389,13 @@ impl<'a> Builder<'a> {
             _ => (PathCtx::Other, ns::TYPES),
         };
         let call = parent_kind == Some(PATH_EXPR)
-            && p.parent()
-                .and_then(|pe| pe.parent())
-                .is_some_and(|ce| ce.kind() == CALL_EXPR && ce.first_child().as_ref() == p.parent().as_ref());
+            && p.parent().and_then(|pe| pe.parent()).is_some_and(|ce| {
+                ce.kind() == CALL_EXPR && ce.first_child().as_ref() == p.parent().as_ref()
+            });
         let (segs_nodes, global) = flatten_path(p);
-        let qualified = segs_nodes.first().is_some_and(|s| s.as_ref().is_some_and(|s| child_of(s, NAME_REF).is_none()));
+        let qualified = segs_nodes
+            .first()
+            .is_some_and(|s| s.as_ref().is_some_and(|s| child_of(s, NAME_REF).is_none()));
         // Types and generic arguments inside segments are read after the refs exist.
         let mut seg_refs: Vec<u32> = Vec::new();
         let mut nested: Vec<SyntaxNode> = Vec::new();
@@ -1283,7 +1407,9 @@ impl<'a> Builder<'a> {
                     nested.push(c);
                 }
             }
-            let Some(nr) = child_of(seg, NAME_REF) else { continue };
+            let Some(nr) = child_of(seg, NAME_REF) else {
+                continue;
+            };
             let name = nr.text().to_string();
             let last = i + 1 == segs_nodes.len();
             let mut local = NONE;
@@ -1294,7 +1420,8 @@ impl<'a> Builder<'a> {
                 } else {
                     ns::TYPES
                 };
-                let special = matches!(name.as_str(), "crate" | "super" | "Self") || (name == "self" && !single);
+                let special = matches!(name.as_str(), "crate" | "super" | "Self")
+                    || (name == "self" && !single);
                 if !special {
                     if let Some(d) = self.lookup_local(&name, mask) {
                         local = d;
@@ -1305,7 +1432,11 @@ impl<'a> Builder<'a> {
             self.out.refs.push(Ref {
                 span: node_span(&nr),
                 kind: RefKind::Path,
-                path: if local != NONE && segs_nodes.len() == 1 { NONE } else { path_idx },
+                path: if local != NONE && segs_nodes.len() == 1 {
+                    NONE
+                } else {
+                    path_idx
+                },
                 seg: seg_refs.len() as u16,
                 local,
                 aux: NONE,
@@ -1314,7 +1445,9 @@ impl<'a> Builder<'a> {
             });
             seg_refs.push(idx);
         }
-        let single_local = segs_nodes.len() == 1 && seg_refs.len() == 1 && self.out.refs[seg_refs[0] as usize].local != NONE;
+        let single_local = segs_nodes.len() == 1
+            && seg_refs.len() == 1
+            && self.out.refs[seg_refs[0] as usize].local != NONE;
         if !seg_refs.is_empty() && !single_local {
             self.out.paths.push(PathRec {
                 segs: seg_refs,
@@ -1373,7 +1506,10 @@ fn is_type(k: SyntaxKind) -> bool {
 fn main_path(ty: &SyntaxNode) -> Option<SyntaxNode> {
     match ty.kind() {
         PATH_TYPE => child_of(ty, PATH),
-        REF_TYPE | PAREN_TYPE | PTR_TYPE => ty.children().find(|c| is_type(c.kind())).and_then(|c| main_path(&c)),
+        REF_TYPE | PAREN_TYPE | PTR_TYPE => ty
+            .children()
+            .find(|c| is_type(c.kind()))
+            .and_then(|c| main_path(&c)),
         _ => None,
     }
 }
@@ -1388,11 +1524,70 @@ fn flatten_path(p: &SyntaxNode) -> (Vec<Option<SyntaxNode>>, bool) {
         cur = q;
     }
     chain.reverse();
-    let global = chain
-        .first()
-        .is_some_and(|c| c.children_with_tokens().any(|e| e.kind() == COLON_COLON) && child_of(c, PATH).is_none() && c.children_with_tokens().next().is_some_and(|e| e.kind() == COLON_COLON));
+    let global = chain.first().is_some_and(|c| {
+        c.children_with_tokens().any(|e| e.kind() == COLON_COLON)
+            && child_of(c, PATH).is_none()
+            && c.children_with_tokens()
+                .next()
+                .is_some_and(|e| e.kind() == COLON_COLON)
+    });
     let segs = chain.iter().map(|c| child_of(c, PATH_SEGMENT)).collect();
     (segs, global)
+}
+
+impl Builder<'_> {
+    /// Records the signature span and the contract clauses of the item that
+    /// created definition `first` (if that definition is the item itself).
+    fn fix_signature(&mut self, n: &SyntaxNode, first: usize, range: Span) {
+        let Some(d) = self.out.defs.get(first) else {
+            return;
+        };
+        if d.range != range || d.kind.is_local() {
+            return;
+        }
+        let mut start = None;
+        let mut end = None;
+        for el in n.children_with_tokens() {
+            let k = el.kind();
+            if start.is_none() && !k.is_trivia() && k != ATTR {
+                start = Some(span(el.text_range()).start);
+            }
+            if end.is_none()
+                && matches!(
+                    k,
+                    BLOCK_EXPR
+                        | CONTRACT_CLAUSE
+                        | RECORD_FIELD_LIST
+                        | VARIANT_LIST
+                        | ASSOC_ITEM_LIST
+                        | ITEM_LIST
+                        | TOKEN_TREE
+                        | SEMI
+                )
+            {
+                end = Some(span(el.text_range()).start);
+            }
+        }
+        let start = start.unwrap_or(range.start);
+        let end = end.unwrap_or(range.end).max(start);
+        let mut sig_end = end;
+        // Trim trailing whitespace from the header.
+        while sig_end > start
+            && self
+                .text
+                .as_bytes()
+                .get(sig_end as usize - 1)
+                .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            sig_end -= 1;
+        }
+        self.out.defs[first].sig = Span::new(start, sig_end);
+        if n.kind() == FN {
+            for c in n.children().filter(|c| c.kind() == CONTRACT_CLAUSE) {
+                self.out.contracts.push((first as u32, node_span(&c)));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1404,7 +1599,11 @@ mod tests {
     }
 
     fn names(f: &FileIndex, kind: DefKind) -> Vec<String> {
-        f.defs.iter().filter(|d| d.kind == kind).map(|d| f.slice(d.name).to_owned()).collect()
+        f.defs
+            .iter()
+            .filter(|d| d.kind == kind)
+            .map(|d| f.slice(d.name).to_owned())
+            .collect()
     }
 
     #[test]
@@ -1419,7 +1618,11 @@ mod tests {
         assert_eq!(f.impls.len(), 1);
         assert_ne!(f.impls[0].self_path, NONE);
         assert_ne!(f.impls[0].trait_path, NONE);
-        let s = f.defs.iter().position(|d| d.kind == DefKind::Struct).unwrap();
+        let s = f
+            .defs
+            .iter()
+            .position(|d| d.kind == DefKind::Struct)
+            .unwrap();
         assert!(f.defs[s].vis == Vis::Public);
         assert_eq!(f.children(s as u32).count(), 1);
     }
@@ -1454,7 +1657,10 @@ mod tests {
         assert!(f.scopes[0].incomplete_macro);
         assert!(f.scopes[0].incomplete_derive);
         let words: Vec<&str> = f.mentions.iter().map(|m| f.slice(m.span)).collect();
-        assert!(words.contains(&"a") && words.contains(&"x") && words.contains(&"Debug"), "{words:?}");
+        assert!(
+            words.contains(&"a") && words.contains(&"x") && words.contains(&"Debug"),
+            "{words:?}"
+        );
         assert!(f.mentions.iter().any(|m| m.kind == MentionKind::Contract));
     }
 
@@ -1463,7 +1669,10 @@ mod tests {
         let f = idx("fn f() { fn inner() {} 'l: loop { break 'l; } }");
         assert_eq!(f.scopes.len(), 2);
         assert_eq!(f.scopes[1].kind, ScopeKind::Block);
-        assert!(f.refs.iter().any(|r| r.kind == RefKind::Label && r.local != NONE));
+        assert!(f
+            .refs
+            .iter()
+            .any(|r| r.kind == RefKind::Label && r.local != NONE));
     }
 
     #[test]
@@ -1483,45 +1692,5 @@ mod tests {
             .spawn(move || idx(&src).depth_capped)
             .unwrap();
         let _ = h.join();
-    }
-}
-
-impl Builder<'_> {
-    /// Records the signature span and the contract clauses of the item that
-    /// created definition `first` (if that definition is the item itself).
-    fn fix_signature(&mut self, n: &SyntaxNode, first: usize, range: Span) {
-        let Some(d) = self.out.defs.get(first) else { return };
-        if d.range != range || d.kind.is_local() {
-            return;
-        }
-        let mut start = None;
-        let mut end = None;
-        for el in n.children_with_tokens() {
-            let k = el.kind();
-            if start.is_none() && !k.is_trivia() && k != ATTR {
-                start = Some(span(el.text_range()).start);
-            }
-            if end.is_none()
-                && matches!(
-                    k,
-                    BLOCK_EXPR | CONTRACT_CLAUSE | RECORD_FIELD_LIST | VARIANT_LIST | ASSOC_ITEM_LIST | ITEM_LIST | TOKEN_TREE | SEMI
-                )
-            {
-                end = Some(span(el.text_range()).start);
-            }
-        }
-        let start = start.unwrap_or(range.start);
-        let end = end.unwrap_or(range.end).max(start);
-        let mut sig_end = end;
-        // Trim trailing whitespace from the header.
-        while sig_end > start && self.text.as_bytes().get(sig_end as usize - 1).is_some_and(|b| b.is_ascii_whitespace()) {
-            sig_end -= 1;
-        }
-        self.out.defs[first].sig = Span::new(start, sig_end);
-        if n.kind() == FN {
-            for c in n.children().filter(|c| c.kind() == CONTRACT_CLAUSE) {
-                self.out.contracts.push((first as u32, node_span(&c)));
-            }
-        }
     }
 }

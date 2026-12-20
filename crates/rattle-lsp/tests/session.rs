@@ -10,7 +10,7 @@ use std::time::Duration;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::Uri;
 use rattle_lsp::analysis::{
-    Analysis, ByteRange, Diag, FileEdit, Features, HoverInfo, Location, PrepareRename, RefusalInfo,
+    Analysis, ByteRange, Diag, Features, FileEdit, HoverInfo, Location, PrepareRename, RefusalInfo,
     RefusalSite, RenameEdits, RenameRefusal, Severity, Symbol, SymbolKind, TextEdit,
 };
 use rattle_lsp::{run, ServerError};
@@ -60,7 +60,9 @@ fn words(text: &str) -> Vec<(usize, &str)> {
 
 fn word_at(text: &str, offset: u32) -> Option<(usize, &str)> {
     let o = offset as usize;
-    words(text).into_iter().find(|(s, w)| *s <= o && o <= s + w.len())
+    words(text)
+        .into_iter()
+        .find(|(s, w)| *s <= o && o <= s + w.len())
 }
 
 fn rng(s: usize, len: usize) -> ByteRange {
@@ -76,19 +78,26 @@ impl Analysis for Fake {
     }
 
     fn diagnostics(&self, uri: &Uri) -> Vec<Diag> {
-        let Some(t) = self.files.get(uri) else { return vec![] };
+        let Some(t) = self.files.get(uri) else {
+            return vec![];
+        };
         t.match_indices("ERR")
             .map(|(i, _)| Diag::new(rng(i, 3), Severity::Error, "found ERR"))
             .collect()
     }
 
     fn document_symbols(&self, uri: &Uri) -> Vec<Symbol> {
-        let Some(t) = self.files.get(uri) else { return vec![] };
+        let Some(t) = self.files.get(uri) else {
+            return vec![];
+        };
         let mut out: Vec<Symbol> = Vec::new();
         let mut line_start = 0;
         for line in t.split_inclusive('\n') {
             if let Some(rest) = line.strip_prefix("fn ") {
-                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
                 let trimmed = line.trim_end_matches(['\r', '\n']);
                 let child = Symbol {
                     name: "inner".into(),
@@ -113,26 +122,43 @@ impl Analysis for Fake {
     }
 
     fn definition(&self, uri: &Uri, offset: u32) -> Vec<Location> {
-        let Some(t) = self.files.get(uri) else { return vec![] };
-        let Some((_, w)) = word_at(t, offset) else { return vec![] };
+        let Some(t) = self.files.get(uri) else {
+            return vec![];
+        };
+        let Some((_, w)) = word_at(t, offset) else {
+            return vec![];
+        };
         let decl = format!("fn {w}");
         if let Some(i) = t.find(&decl) {
-            return vec![Location { uri: uri.clone(), range: rng(i + 3, w.len()) }];
+            return vec![Location {
+                uri: uri.clone(),
+                range: rng(i + 3, w.len()),
+            }];
         }
         if w == "ext" {
             let i = OTHER_TEXT.find("ext").unwrap();
-            return vec![Location { uri: self::uri(OTHER), range: rng(i, 3) }];
+            return vec![Location {
+                uri: self::uri(OTHER),
+                range: rng(i, 3),
+            }];
         }
         vec![]
     }
 
     fn references(&self, uri: &Uri, offset: u32, include_decl: bool) -> Vec<Location> {
-        let Some(t) = self.files.get(uri) else { return vec![] };
-        let Some((_, w)) = word_at(t, offset) else { return vec![] };
+        let Some(t) = self.files.get(uri) else {
+            return vec![];
+        };
+        let Some((_, w)) = word_at(t, offset) else {
+            return vec![];
+        };
         words(t)
             .into_iter()
             .filter(|(s, x)| *x == w && (include_decl || !t[..*s].ends_with("fn ")))
-            .map(|(s, x)| Location { uri: uri.clone(), range: rng(s, x.len()) })
+            .map(|(s, x)| Location {
+                uri: uri.clone(),
+                range: rng(s, x.len()),
+            })
             .collect()
     }
 
@@ -142,7 +168,10 @@ impl Analysis for Fake {
         if w == "boom" {
             panic!("analysis exploded");
         }
-        Some(HoverInfo { markdown: format!("`{w}`"), range: Some(rng(s, w.len())) })
+        Some(HoverInfo {
+            markdown: format!("`{w}`"),
+            range: Some(rng(s, w.len())),
+        })
     }
 
     fn text(&self, uri: &Uri) -> Option<Arc<str>> {
@@ -173,7 +202,12 @@ impl Client {
     fn start_boxed(analysis: Box<dyn Analysis>) -> Client {
         let (server_side, client_side) = Connection::memory();
         let server = std::thread::spawn(move || run(server_side, analysis));
-        Client { conn: client_side, server: Some(server), next_id: 1, notifications: vec![] }
+        Client {
+            conn: client_side,
+            server: Some(server),
+            next_id: 1,
+            notifications: vec![],
+        }
     }
 
     fn send(&self, m: impl Into<Message>) {
@@ -185,7 +219,10 @@ impl Client {
     }
 
     fn recv(&mut self) -> Message {
-        self.conn.receiver.recv_timeout(TIMEOUT).expect("timed out waiting for the server")
+        self.conn
+            .receiver
+            .recv_timeout(TIMEOUT)
+            .expect("timed out waiting for the server")
     }
 
     /// Sends a request and returns its response; notifications received on
@@ -212,17 +249,17 @@ impl Client {
 
     fn err_code(&mut self, method: &str, params: Value) -> i32 {
         let r = self.request(method, params);
-        r.error.unwrap_or_else(|| panic!("{method} unexpectedly succeeded: {:?}", r.result)).code
+        r.error
+            .unwrap_or_else(|| panic!("{method} unexpectedly succeeded: {:?}", r.result))
+            .code
     }
 
     /// Waits for the next `publishDiagnostics` for `uri`.
     fn diagnostics(&mut self, uri: &str) -> Value {
         loop {
-            if let Some(pos) = self
-                .notifications
-                .iter()
-                .position(|n| n.method == "textDocument/publishDiagnostics" && n.params["uri"] == uri)
-            {
+            if let Some(pos) = self.notifications.iter().position(|n| {
+                n.method == "textDocument/publishDiagnostics" && n.params["uri"] == uri
+            }) {
                 return self.notifications.remove(pos).params;
             }
             match self.recv() {
@@ -248,7 +285,11 @@ impl Client {
     fn shutdown(mut self) -> Result<(), ServerError> {
         assert_eq!(self.ok("shutdown", Value::Null), Value::Null);
         self.notify("exit", Value::Null);
-        self.server.take().unwrap().join().expect("server thread panicked")
+        self.server
+            .take()
+            .unwrap()
+            .join()
+            .expect("server thread panicked")
     }
 }
 
@@ -312,14 +353,20 @@ fn utf8_negotiation_changes_columns() {
     // é = 2 bytes, U+1D11E = 4 bytes, space = 1: ERR starts at byte column 7.
     c.open(A, "é𝄞 ERR\n", 1);
     let d = c.diagnostics(A);
-    assert_eq!(d["diagnostics"][0]["range"], json!({"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 10}}));
+    assert_eq!(
+        d["diagnostics"][0]["range"],
+        json!({"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 10}})
+    );
     c.shutdown().unwrap();
 }
 
 #[test]
 fn full_session_utf16() {
     let roots = Arc::new(Mutex::new(Vec::new()));
-    let mut c = Client::start_with(Fake { roots: roots.clone(), ..Fake::default() });
+    let mut c = Client::start_with(Fake {
+        roots: roots.clone(),
+        ..Fake::default()
+    });
     let mut params = init_params(None);
     params["workspaceFolders"] = json!([{"uri": "file:///work/proj", "name": "proj"}]);
     c.initialize(params);
@@ -333,7 +380,10 @@ fn full_session_utf16() {
     assert_eq!(d["version"], 1);
     assert_eq!(d["diagnostics"].as_array().unwrap().len(), 1);
     let diag = &d["diagnostics"][0];
-    assert_eq!(diag["range"], json!({"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 7}}));
+    assert_eq!(
+        diag["range"],
+        json!({"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 7}})
+    );
     assert_eq!(diag["severity"], 1);
     assert_eq!(diag["message"], "found ERR");
     assert_eq!(diag["source"], "rattle");
@@ -348,8 +398,14 @@ fn full_session_utf16() {
     );
     let d = c.diagnostics(A);
     assert_eq!(d["version"], 2);
-    assert_eq!(d["diagnostics"][0]["range"]["start"], json!({"line": 0, "character": 5}));
-    assert_eq!(d["diagnostics"][0]["range"]["end"], json!({"line": 0, "character": 8}));
+    assert_eq!(
+        d["diagnostics"][0]["range"]["start"],
+        json!({"line": 0, "character": 5})
+    );
+    assert_eq!(
+        d["diagnostics"][0]["range"]["end"],
+        json!({"line": 0, "character": 8})
+    );
 
     // Another edit that removes the error: replace "ERR" with "ok".
     c.notify(
@@ -364,19 +420,28 @@ fn full_session_utf16() {
     assert_eq!(d["diagnostics"], json!([]));
 
     // Document symbols: nested, LSP ranges.
-    let syms = c.ok("textDocument/documentSymbol", json!({"textDocument": {"uri": A}}));
+    let syms = c.ok(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": A}}),
+    );
     let syms = syms.as_array().unwrap();
     assert_eq!(syms.len(), 2);
     assert_eq!(syms[0]["name"], "main");
     assert_eq!(syms[0]["kind"], 12);
-    assert_eq!(syms[0]["selectionRange"], json!({"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 7}}));
+    assert_eq!(
+        syms[0]["selectionRange"],
+        json!({"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 7}})
+    );
     assert_eq!(syms[0]["children"][0]["name"], "inner");
     assert!(syms[1].get("children").is_none());
 
     // Definition of the call `main()` on line 1 (col 14) -> the declaration.
     let pos = |l: u32, ch: u32| json!({"textDocument": {"uri": A}, "position": {"line": l, "character": ch}});
     let def = c.ok("textDocument/definition", pos(1, 14));
-    assert_eq!(def, json!([{"uri": A, "range": {"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 7}}}]));
+    assert_eq!(
+        def,
+        json!([{"uri": A, "range": {"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 7}}}])
+    );
 
     // Definition in a file that is not open converts through the analysis text.
     c.notify(
@@ -385,7 +450,10 @@ fn full_session_utf16() {
     );
     let _ = c.diagnostics(A);
     let def = c.ok("textDocument/definition", pos(0, 10));
-    assert_eq!(def, json!([{"uri": OTHER, "range": {"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 6}}}]));
+    assert_eq!(
+        def,
+        json!([{"uri": OTHER, "range": {"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 6}}}])
+    );
 
     // References with and without the declaration.
     c.notify(
@@ -398,18 +466,22 @@ fn full_session_utf16() {
         json!({"textDocument": {"uri": A, "version": 6}, "contentChanges": [{"text": "fn f() { f() }\n"}]}),
     );
     let _ = c.diagnostics(A);
-    let refs_params = |decl: bool| {
-        json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 9}, "context": {"includeDeclaration": decl}})
-    };
+    let refs_params = |decl: bool| json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 9}, "context": {"includeDeclaration": decl}});
     let all = c.ok("textDocument/references", refs_params(true));
     assert_eq!(all.as_array().unwrap().len(), 2);
     let no_decl = c.ok("textDocument/references", refs_params(false));
-    assert_eq!(no_decl, json!([{"uri": A, "range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 10}}}]));
+    assert_eq!(
+        no_decl,
+        json!([{"uri": A, "range": {"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 10}}}])
+    );
 
     // Hover.
     let h = c.ok("textDocument/hover", pos(0, 9));
     assert_eq!(h["contents"], json!({"kind": "markdown", "value": "`f`"}));
-    assert_eq!(h["range"], json!({"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 10}}));
+    assert_eq!(
+        h["range"],
+        json!({"start": {"line": 0, "character": 9}, "end": {"line": 0, "character": 10}})
+    );
     // Hover over whitespace -> null.
     assert_eq!(c.ok("textDocument/hover", pos(0, 14)), Value::Null);
     // Unknown document -> null / empty.
@@ -437,13 +509,22 @@ fn unknown_method_and_bad_params() {
     assert_eq!(c.err_code("textDocument/frobnicate", json!({})), -32601);
     assert_eq!(c.err_code("textDocument/hover", json!({})), -32602);
     assert_eq!(c.err_code("textDocument/hover", Value::Null), -32602);
-    assert_eq!(c.err_code("textDocument/references", json!({"textDocument": {"uri": A}})), -32602);
+    assert_eq!(
+        c.err_code(
+            "textDocument/references",
+            json!({"textDocument": {"uri": A}})
+        ),
+        -32602
+    );
     // Cancel and unknown notifications are tolerated, and malformed
     // notification params do not kill the server.
     c.notify("$/cancelRequest", json!({"id": 99}));
     c.notify("$/somethingNew", json!({}));
     c.notify("textDocument/didOpen", json!({"bogus": true}));
-    c.notify("textDocument/didChange", json!({"textDocument": {"uri": "file:///never.rt", "version": 1}, "contentChanges": []}));
+    c.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": "file:///never.rt", "version": 1}, "contentChanges": []}),
+    );
     assert_eq!(c.err_code("textDocument/frobnicate", json!({})), -32601);
     c.shutdown().unwrap();
 }
@@ -454,7 +535,8 @@ fn analysis_panic_becomes_internal_error_and_server_survives() {
     c.initialize(init_params(None));
     c.open(A, "boom ok\n", 1);
     let _ = c.diagnostics(A);
-    let pos = |ch: u32| json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": ch}});
+    let pos =
+        |ch: u32| json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": ch}});
     assert_eq!(c.err_code("textDocument/hover", pos(1)), -32603);
     // Still serving.
     let h = c.ok("textDocument/hover", pos(5));
@@ -567,10 +649,18 @@ fn helper(v: u32) -> u32 {
         let _ = std::fs::remove_dir_all(&root);
         let _cleanup = Temp(root.clone());
         write(&root, "MODULE.bazel", "module(name = \"w\")\n");
-        write(&root, "lib/base/BUILD.bazel", "rattle_library(name = \"base\")\n");
+        write(
+            &root,
+            "lib/base/BUILD.bazel",
+            "rattle_library(name = \"base\")\n",
+        );
         write(&root, "lib/base/src/lib.rt", LIB);
         write(&root, "lib/base/src/shapes.rt", SHAPES);
-        write(&root, "app/BUILD.bazel", "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n");
+        write(
+            &root,
+            "app/BUILD.bazel",
+            "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n",
+        );
         write(&root, "app/src/main.rt", MAIN);
 
         let analysis = IdeAnalysis::new();
@@ -583,7 +673,10 @@ fn helper(v: u32) -> u32 {
         assert_eq!(caps["workspaceSymbolProvider"], true);
         assert_eq!(caps["callHierarchyProvider"], true);
         assert_eq!(caps["definitionProvider"], true);
-        assert!(ide.wait_until_complete(Duration::from_secs(30)), "indexing did not finish");
+        assert!(
+            ide.wait_until_complete(Duration::from_secs(30)),
+            "indexing did not finish"
+        );
 
         let main_uri = file_uri(&root, "app/src/main.rt");
         let lib_uri = file_uri(&root, "lib/base/src/lib.rt");
@@ -618,7 +711,11 @@ fn helper(v: u32) -> u32 {
             json!({"textDocument": {"uri": lib_uri}, "position": at(LIB, "double", 0), "context": {"includeDeclaration": true}}),
         );
         let refs = refs.as_array().unwrap();
-        assert_eq!(refs.iter().filter(|r| r["uri"] == main_uri).count(), 3, "{refs:?}");
+        assert_eq!(
+            refs.iter().filter(|r| r["uri"] == main_uri).count(),
+            3,
+            "{refs:?}"
+        );
         assert_eq!(refs.iter().filter(|r| r["uri"] == lib_uri).count(), 1);
 
         // Hover shows the contract clause verbatim.
@@ -634,7 +731,11 @@ fn helper(v: u32) -> u32 {
         // Workspace symbols are fuzzy and reach files that are not open.
         let syms = c.ok("workspace/symbol", json!({"query": "dbl"}));
         let syms = syms.as_array().unwrap();
-        assert!(syms.iter().any(|s| s["name"] == "double" && s["location"]["uri"] == lib_uri), "{syms:?}");
+        assert!(
+            syms.iter()
+                .any(|s| s["name"] == "double" && s["location"]["uri"] == lib_uri),
+            "{syms:?}"
+        );
         let syms = c.ok("workspace/symbol", json!({"query": "Point"}));
         assert_eq!(syms[0]["name"], "Point");
         assert_eq!(syms[0]["location"]["uri"], shapes_uri);
@@ -642,8 +743,16 @@ fn helper(v: u32) -> u32 {
         // Document symbols come back nested.
         c.open(&shapes_uri, SHAPES, 1);
         let _ = c.diagnostics(&shapes_uri);
-        let ds = c.ok("textDocument/documentSymbol", json!({"textDocument": {"uri": shapes_uri}}));
-        let point = ds.as_array().unwrap().iter().find(|s| s["name"] == "Point").unwrap();
+        let ds = c.ok(
+            "textDocument/documentSymbol",
+            json!({"textDocument": {"uri": shapes_uri}}),
+        );
+        let point = ds
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "Point")
+            .unwrap();
         assert_eq!(point["children"][0]["name"], "x");
 
         // Call hierarchy: callers of `double`, then what `main` calls.
@@ -655,9 +764,18 @@ fn helper(v: u32) -> u32 {
         assert_eq!(item["name"], "double");
         let incoming = c.ok("callHierarchy/incomingCalls", json!({"item": item}));
         let incoming = incoming.as_array().unwrap();
-        let names: Vec<&str> = incoming.iter().map(|i| i["from"]["name"].as_str().unwrap()).collect();
-        assert!(names.contains(&"main") && names.contains(&"helper"), "{names:?}");
-        let helper = incoming.iter().find(|i| i["from"]["name"] == "helper").unwrap();
+        let names: Vec<&str> = incoming
+            .iter()
+            .map(|i| i["from"]["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"main") && names.contains(&"helper"),
+            "{names:?}"
+        );
+        let helper = incoming
+            .iter()
+            .find(|i| i["from"]["name"] == "helper")
+            .unwrap();
         assert_eq!(helper["fromRanges"][0]["start"], at(MAIN, "double(v)", 0));
 
         let items = c.ok(
@@ -665,13 +783,24 @@ fn helper(v: u32) -> u32 {
             json!({"textDocument": {"uri": main_uri}, "position": at(MAIN, "main", 0)}),
         );
         let outgoing = c.ok("callHierarchy/outgoingCalls", json!({"item": items[0]}));
-        let names: Vec<&str> = outgoing.as_array().unwrap().iter().map(|i| i["to"]["name"].as_str().unwrap()).collect();
-        assert!(names.contains(&"helper") && names.contains(&"double"), "{names:?}");
+        let names: Vec<&str> = outgoing
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["to"]["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"helper") && names.contains(&"double"),
+            "{names:?}"
+        );
 
         // An item without the data the server put there is a parameter error.
         let mut bad = items[0].clone();
         bad.as_object_mut().unwrap().remove("data");
-        assert_eq!(c.err_code("callHierarchy/incomingCalls", json!({"item": bad})), -32602);
+        assert_eq!(
+            c.err_code("callHierarchy/incomingCalls", json!({"item": bad})),
+            -32602
+        );
 
         // Editing a buffer is seen by the next query, and syntax errors are reported.
         c.notify(
@@ -712,9 +841,15 @@ fn optional_methods_are_not_routed_unless_advertised() {
     let r = c.initialize(init_params(None));
     assert!(r["capabilities"].get("workspaceSymbolProvider").is_none());
     assert!(r["capabilities"].get("callHierarchyProvider").is_none());
-    assert_eq!(c.err_code("workspace/symbol", json!({"query": "x"})), -32601);
     assert_eq!(
-        c.err_code("textDocument/prepareCallHierarchy", json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 0}})),
+        c.err_code("workspace/symbol", json!({"query": "x"})),
+        -32601
+    );
+    assert_eq!(
+        c.err_code(
+            "textDocument/prepareCallHierarchy",
+            json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 0}})
+        ),
         -32601
     );
     c.shutdown().unwrap();
@@ -755,25 +890,54 @@ impl Analysis for RenameFake {
         (uri.as_str() == OTHER).then(|| Arc::from(OTHER_TEXT))
     }
     fn features(&self) -> Features {
-        Features { rename: true, ..Features::default() }
+        Features {
+            rename: true,
+            ..Features::default()
+        }
     }
     fn prepare_rename(&self, uri: &Uri, offset: u32) -> Result<PrepareRename, RenameRefusal> {
-        let t = self.files.get(uri).ok_or(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: unknown file.")))?;
+        let t = self
+            .files
+            .get(uri)
+            .ok_or(RenameRefusal::NothingToRename(RefusalInfo::new(
+                "Rename refused: unknown file.",
+            )))?;
         match word_at(t, offset) {
-            Some((s, w)) if w != "fn" => Ok(PrepareRename { range: rng(s, w.len()), placeholder: w.to_owned() }),
-            Some((_, w)) => Err(RenameRefusal::NotAName(RefusalInfo::new(format!("Rename refused: `{w}` is a keyword.")))),
-            None => Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: there is no name at this position."))),
+            Some((s, w)) if w != "fn" => Ok(PrepareRename {
+                range: rng(s, w.len()),
+                placeholder: w.to_owned(),
+            }),
+            Some((_, w)) => Err(RenameRefusal::NotAName(RefusalInfo::new(format!(
+                "Rename refused: `{w}` is a keyword."
+            )))),
+            None => Err(RenameRefusal::NothingToRename(RefusalInfo::new(
+                "Rename refused: there is no name at this position.",
+            ))),
         }
     }
     fn rename(&self, uri: &Uri, offset: u32, new_name: &str) -> Result<RenameEdits, RenameRefusal> {
-        let t = self.files.get(uri).ok_or(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: unknown file.")))?;
+        let t = self
+            .files
+            .get(uri)
+            .ok_or(RenameRefusal::NothingToRename(RefusalInfo::new(
+                "Rename refused: unknown file.",
+            )))?;
         let Some((_, w)) = word_at(t, offset) else {
-            return Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: there is no name at this position.")));
+            return Err(RenameRefusal::NothingToRename(RefusalInfo::new(
+                "Rename refused: there is no name at this position.",
+            )));
         };
         if new_name == "taken" {
-            let site = RefusalSite { uri: uri.clone(), range: rng(0, 1), line: 1, shown: "a.rt:1".into() };
+            let site = RefusalSite {
+                uri: uri.clone(),
+                range: rng(0, 1),
+                line: 1,
+                shown: "a.rt:1".into(),
+            };
             return Err(RenameRefusal::Collision(RefusalInfo {
-                message: "Rename refused: `taken` is already defined in the same scope (e.g. a.rt:1).".into(),
+                message:
+                    "Rename refused: `taken` is already defined in the same scope (e.g. a.rt:1)."
+                        .into(),
                 sites: vec![site],
                 total: 1,
             }));
@@ -782,12 +946,21 @@ impl Analysis for RenameFake {
             words(text)
                 .into_iter()
                 .filter(|(_, x)| *x == w)
-                .map(|(s, x)| TextEdit { range: rng(s, x.len()), new_text: new_name.to_owned() })
+                .map(|(s, x)| TextEdit {
+                    range: rng(s, x.len()),
+                    new_text: new_name.to_owned(),
+                })
                 .collect()
         };
-        let mut files = vec![FileEdit { uri: uri.clone(), edits: edits_in(t) }];
+        let mut files = vec![FileEdit {
+            uri: uri.clone(),
+            edits: edits_in(t),
+        }];
         if w == "ext" {
-            files.push(FileEdit { uri: self::uri(OTHER), edits: edits_in(OTHER_TEXT) });
+            files.push(FileEdit {
+                uri: self::uri(OTHER),
+                edits: edits_in(OTHER_TEXT),
+            });
         }
         Ok(RenameEdits { files })
     }
@@ -813,7 +986,10 @@ fn rename_is_advertised_only_when_the_analysis_has_it() {
     c.shutdown().unwrap();
     let mut c = Client::start_boxed(Box::new(RenameFake::default()));
     let r = c.initialize(init_params(None));
-    assert_eq!(r["capabilities"]["renameProvider"], json!({"prepareProvider": true}));
+    assert_eq!(
+        r["capabilities"]["renameProvider"],
+        json!({"prepareProvider": true})
+    );
     c.shutdown().unwrap();
 }
 
@@ -827,7 +1003,10 @@ fn prepare_rename_returns_the_range_and_placeholder_and_refusals_are_errors() {
     let pos = |l: u32, ch: u32| json!({"textDocument": {"uri": A}, "position": {"line": l, "character": ch}});
     let r = c.ok("textDocument/prepareRename", pos(0, 4));
     assert_eq!(r["placeholder"], "foo");
-    assert_eq!(r["range"], json!({"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 5}}));
+    assert_eq!(
+        r["range"],
+        json!({"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 5}})
+    );
     // A refusal is a request failure with the sentence as its message.
     let resp = c.request("textDocument/prepareRename", pos(2, 1));
     let e = resp.error.unwrap();
@@ -865,7 +1044,10 @@ fn rename_returns_changes_or_versioned_document_changes() {
             assert_eq!(docs[0]["textDocument"], json!({"uri": A, "version": 7}));
             assert_eq!(docs[0]["edits"], json!([first, second]));
             // The file that is not open has no version.
-            assert_eq!(docs[1]["textDocument"], json!({"uri": OTHER, "version": null}));
+            assert_eq!(
+                docs[1]["textDocument"],
+                json!({"uri": OTHER, "version": null})
+            );
             assert_eq!(docs[1]["edits"], json!([in_other]));
         } else {
             assert!(r.get("documentChanges").is_none());
@@ -889,14 +1071,20 @@ fn a_refused_rename_is_an_error_with_the_message_and_no_edit() {
     assert!(resp.result.is_none());
     let e = resp.error.unwrap();
     assert_eq!(e.code, -32803);
-    assert_eq!(e.message, "Rename refused: `taken` is already defined in the same scope (e.g. a.rt:1).");
+    assert_eq!(
+        e.message,
+        "Rename refused: `taken` is already defined in the same scope (e.g. a.rt:1)."
+    );
     let resp = c.request(
         "textDocument/rename",
         json!({"textDocument": {"uri": A}, "position": {"line": 1, "character": 0}, "newName": "x"}),
     );
     assert!(resp.error.unwrap().message.contains("no name"));
     // Bad params.
-    assert_eq!(c.err_code("textDocument/rename", json!({"textDocument": {"uri": A}})), -32602);
+    assert_eq!(
+        c.err_code("textDocument/rename", json!({"textDocument": {"uri": A}})),
+        -32602
+    );
     c.shutdown().unwrap();
 }
 
@@ -906,7 +1094,8 @@ mod rename_over_the_workspace {
     use rattle_lsp::IdeAnalysis;
 
     const LIB: &str = "pub fn double(x: u32) -> u32 {\n    x + x\n}\n";
-    const MAIN: &str = "use base::double;\n\nfn main() -> u32 {\n    let value = double(2);\n    value\n}\n";
+    const MAIN: &str =
+        "use base::double;\n\nfn main() -> u32 {\n    let value = double(2);\n    value\n}\n";
 
     struct Temp(PathBuf);
     impl Drop for Temp {
@@ -934,9 +1123,17 @@ mod rename_over_the_workspace {
         let _ = std::fs::remove_dir_all(&root);
         let _cleanup = Temp(root.clone());
         write(&root, "MODULE.bazel", "module(name = \"w\")\n");
-        write(&root, "lib/base/BUILD.bazel", "rattle_library(name = \"base\")\n");
+        write(
+            &root,
+            "lib/base/BUILD.bazel",
+            "rattle_library(name = \"base\")\n",
+        );
         write(&root, "lib/base/src/lib.rt", LIB);
-        write(&root, "app/BUILD.bazel", "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n");
+        write(
+            &root,
+            "app/BUILD.bazel",
+            "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n",
+        );
         write(&root, "app/src/main.rt", MAIN);
         let uri_of = |rel: &str| path_to_uri(&root.join(rel)).unwrap().as_str().to_owned();
 
@@ -946,14 +1143,20 @@ mod rename_over_the_workspace {
         let mut params = rename_params(true);
         params["workspaceFolders"] = json!([{"uri": uri_of(""), "name": "w"}]);
         let r = c.initialize(params);
-        assert_eq!(r["capabilities"]["renameProvider"], json!({"prepareProvider": true}));
+        assert_eq!(
+            r["capabilities"]["renameProvider"],
+            json!({"prepareProvider": true})
+        );
         assert!(ide.wait_until_complete(Duration::from_secs(30)));
         let (main_uri, lib_uri) = (uri_of("app/src/main.rt"), uri_of("lib/base/src/lib.rt"));
         c.open(&main_uri, MAIN, 3);
         let _ = c.diagnostics(&main_uri);
 
         // The name at a use, then the item renamed from there: the definition is in a file that is not open.
-        let p = c.ok("textDocument/prepareRename", json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "double(2)")}));
+        let p = c.ok(
+            "textDocument/prepareRename",
+            json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "double(2)")}),
+        );
         assert_eq!(p["placeholder"], "double");
         let r = c.ok(
             "textDocument/rename",
@@ -961,12 +1164,21 @@ mod rename_over_the_workspace {
         );
         let docs = r["documentChanges"].as_array().unwrap();
         assert_eq!(docs.len(), 2, "{r}");
-        let main_edit = docs.iter().find(|d| d["textDocument"]["uri"] == main_uri).unwrap();
+        let main_edit = docs
+            .iter()
+            .find(|d| d["textDocument"]["uri"] == main_uri)
+            .unwrap();
         assert_eq!(main_edit["textDocument"]["version"], 3);
         assert_eq!(main_edit["edits"].as_array().unwrap().len(), 2);
-        let lib_edit = docs.iter().find(|d| d["textDocument"]["uri"] == lib_uri).unwrap();
+        let lib_edit = docs
+            .iter()
+            .find(|d| d["textDocument"]["uri"] == lib_uri)
+            .unwrap();
         assert_eq!(lib_edit["textDocument"]["version"], Value::Null);
-        assert_eq!(lib_edit["edits"][0]["range"]["start"], json!({"line": 0, "character": 7}));
+        assert_eq!(
+            lib_edit["edits"][0]["range"]["start"],
+            json!({"line": 0, "character": 7})
+        );
         assert_eq!(lib_edit["edits"][0]["newText"], "twice");
 
         // The parameter, with the plain `changes` shape for a client that wants it.
@@ -997,9 +1209,87 @@ mod rename_over_the_workspace {
         );
         let e = resp.error.unwrap();
         assert_eq!(e.code, -32803);
-        assert!(e.message.starts_with("Rename refused: `fn` is a keyword"), "{}", e.message);
-        let resp = c.request("textDocument/prepareRename", json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "fn main")}));
-        assert!(resp.error.unwrap().message.starts_with("Rename refused: `fn` is a keyword"));
+        assert!(
+            e.message.starts_with("Rename refused: `fn` is a keyword"),
+            "{}",
+            e.message
+        );
+        let resp = c.request(
+            "textDocument/prepareRename",
+            json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "fn main")}),
+        );
+        assert!(resp
+            .error
+            .unwrap()
+            .message
+            .starts_with("Rename refused: `fn` is a keyword"));
         c.shutdown().unwrap();
     }
+}
+
+// ---- a newer analysis lands in the background ----
+
+/// Reports whatever diagnostics the test last stored; `generation` moves when it stores new ones.
+struct Late {
+    diags: Arc<Mutex<Vec<Diag>>>,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Analysis for Late {
+    fn set_file(&mut self, _uri: &Uri, _text: Option<Arc<str>>) {}
+    fn diagnostics(&self, _uri: &Uri) -> Vec<Diag> {
+        self.diags.lock().unwrap().clone()
+    }
+    fn document_symbols(&self, _uri: &Uri) -> Vec<Symbol> {
+        vec![]
+    }
+    fn definition(&self, _uri: &Uri, _offset: u32) -> Vec<Location> {
+        vec![]
+    }
+    fn references(&self, _uri: &Uri, _offset: u32, _include_decl: bool) -> Vec<Location> {
+        vec![]
+    }
+    fn hover(&self, _uri: &Uri, _offset: u32) -> Option<HoverInfo> {
+        None
+    }
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn busy(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn diagnostics_are_published_again_when_a_newer_analysis_lands_and_they_changed() {
+    use std::sync::atomic::Ordering;
+    let diags = Arc::new(Mutex::new(Vec::new()));
+    let generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut c = Client::start_boxed(Box::new(Late {
+        diags: diags.clone(),
+        generation: generation.clone(),
+    }));
+    c.initialize(init_params(None));
+    c.open(A, "x\n", 1);
+    assert_eq!(c.diagnostics(A)["diagnostics"], json!([]));
+
+    // A newer analysis with the same diagnostics publishes nothing.
+    generation.fetch_add(1, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(c
+        .notifications
+        .iter()
+        .all(|n| n.method != "textDocument/publishDiagnostics"));
+
+    // One with different diagnostics publishes them without any request.
+    *diags.lock().unwrap() = vec![Diag::new(
+        ByteRange::new(0, 1),
+        Severity::Error,
+        "late finding",
+    )];
+    generation.fetch_add(1, Ordering::SeqCst);
+    let p = c.diagnostics(A);
+    assert_eq!(p["diagnostics"][0]["message"], "late finding");
+    assert_eq!(p["version"], 1);
+    c.shutdown().unwrap();
 }

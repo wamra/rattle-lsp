@@ -34,8 +34,13 @@ pub fn word_ranges(text: &str, name: &str) -> Vec<Span> {
 
 /// The `.antt` files of a crate's `specs/`, `proofs/` and `lemmas/` folders.
 pub fn crate_antt_files(snap: &Snapshot, crate_idx: usize) -> Vec<PathBuf> {
-    let Some(c) = snap.tables.crates.get(crate_idx) else { return Vec::new() };
-    let dirs: Vec<PathBuf> = ["specs", "proofs", "lemmas"].iter().map(|d| c.pkg_dir.join(d)).collect();
+    let Some(c) = snap.tables.crates.get(crate_idx) else {
+        return Vec::new();
+    };
+    let dirs: Vec<PathBuf> = ["specs", "proofs", "lemmas"]
+        .iter()
+        .map(|d| c.pkg_dir.join(d))
+        .collect();
     let mut out: Vec<PathBuf> = snap
         .layout
         .antt_files
@@ -44,7 +49,10 @@ pub fn crate_antt_files(snap: &Snapshot, crate_idx: usize) -> Vec<PathBuf> {
         .cloned()
         .collect();
     for p in snap.other_text.keys() {
-        if p.extension().is_some_and(|e| e == "antt") && dirs.iter().any(|d| p.starts_with(d)) && !out.contains(p) {
+        if p.extension().is_some_and(|e| e == "antt")
+            && dirs.iter().any(|d| p.starts_with(d))
+            && !out.contains(p)
+        {
             out.push(p.clone());
         }
     }

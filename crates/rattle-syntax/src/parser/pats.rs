@@ -58,8 +58,7 @@ impl Parser<'_> {
                 self.bump();
                 self.complete(m, WILDCARD_PAT);
             }
-            DOT_DOT if matches!(self.nth(1), COMMA | R_PAREN | R_BRACK | EOF) =>
-            {
+            DOT_DOT if matches!(self.nth(1), COMMA | R_PAREN | R_BRACK | EOF) => {
                 let m = self.start();
                 self.bump();
                 self.complete(m, REST_PAT);
@@ -94,7 +93,14 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(R_PAREN);
-                self.complete(m, if count == 1 && !trailing { PAREN_PAT } else { TUPLE_PAT });
+                self.complete(
+                    m,
+                    if count == 1 && !trailing {
+                        PAREN_PAT
+                    } else {
+                        TUPLE_PAT
+                    },
+                );
             }
             L_BRACK => {
                 let m = self.start();
@@ -195,7 +201,10 @@ impl Parser<'_> {
         let m = self.start();
         // A lone name: a binding (or a constant, for resolution to decide).
         let lone_name = self.at_name()
-            && !matches!(self.nth(1), COLON_COLON | L_PAREN | L_CURLY | BANG | DOT_DOT | DOT_DOT_EQ);
+            && !matches!(
+                self.nth(1),
+                COLON_COLON | L_PAREN | L_CURLY | BANG | DOT_DOT | DOT_DOT_EQ
+            );
         if lone_name {
             self.name_def();
             if self.eat(AT) {

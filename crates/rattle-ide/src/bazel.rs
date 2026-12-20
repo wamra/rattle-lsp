@@ -7,7 +7,12 @@
 
 /// The rules whose `name` is a crate (upstream `bazel/rules.bzl`,
 /// `tests/defs.bzl`, `compiler/test-harness/defs.bzl`).
-const CRATE_RULES: &[&str] = &["rattle_library", "rattle_binary", "program_test", "printing_test"];
+const CRATE_RULES: &[&str] = &[
+    "rattle_library",
+    "rattle_binary",
+    "program_test",
+    "printing_test",
+];
 
 /// One rule call that defines a crate.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,7 +57,9 @@ fn tokenize(text: &str) -> Vec<Tok> {
                 let mut s = Vec::new();
                 if triple {
                     i += 3;
-                    while i < b.len() && !(b[i] == c && b.get(i + 1) == Some(&c) && b.get(i + 2) == Some(&c)) {
+                    while i < b.len()
+                        && !(b[i] == c && b.get(i + 1) == Some(&c) && b.get(i + 2) == Some(&c))
+                    {
                         s.push(b[i]);
                         i += 1;
                     }
@@ -169,10 +176,16 @@ pub fn scan_rules(text: &str) -> Vec<Rule> {
         }
         let close = matching(&toks, i + 1);
         let args = split_args(&toks[i + 2..close.min(toks.len())]);
-        let mut rule = Rule { rule: id.clone(), uses_core: true, ..Rule::default() };
+        let mut rule = Rule {
+            rule: id.clone(),
+            uses_core: true,
+            ..Rule::default()
+        };
         let mut named = false;
         for arg in args {
-            let [Tok::Ident(key), Tok::Punct('='), expr @ ..] = arg else { continue };
+            let [Tok::Ident(key), Tok::Punct('='), expr @ ..] = arg else {
+                continue;
+            };
             match key.as_str() {
                 "name" => {
                     if let [Tok::Str(s)] = expr {
@@ -242,7 +255,10 @@ pub fn parse_label(s: &str) -> Option<Label> {
     let (repo, rest) = match s.strip_prefix('@') {
         Some(r) => {
             let (repo, rest) = r.split_once("//").unwrap_or((r, ""));
-            (Some(repo.trim_start_matches('@').to_owned()), format!("//{rest}"))
+            (
+                Some(repo.trim_start_matches('@').to_owned()),
+                format!("//{rest}"),
+            )
         }
         None => (None, s.to_owned()),
     };
@@ -257,11 +273,23 @@ pub fn parse_label(s: &str) -> Option<Label> {
         if target.is_empty() {
             return None;
         }
-        Some(Label { repo, package: Some(pkg), target })
+        Some(Label {
+            repo,
+            package: Some(pkg),
+            target,
+        })
     } else if let Some(t) = rest.strip_prefix(':') {
-        Some(Label { repo, package: None, target: t.to_owned() })
+        Some(Label {
+            repo,
+            package: None,
+            target: t.to_owned(),
+        })
     } else if !rest.is_empty() && !rest.contains('/') {
-        Some(Label { repo, package: None, target: rest })
+        Some(Label {
+            repo,
+            package: None,
+            target: rest,
+        })
     } else {
         None
     }
@@ -304,9 +332,15 @@ program_test(name = "t", deps = DEPS + ["//a"])
     #[test]
     fn parses_labels() {
         let l = parse_label("@rattle//library/std").unwrap();
-        assert_eq!((l.repo.as_deref(), l.package.as_deref(), l.target.as_str()), (Some("rattle"), Some("library/std"), "std"));
+        assert_eq!(
+            (l.repo.as_deref(), l.package.as_deref(), l.target.as_str()),
+            (Some("rattle"), Some("library/std"), "std")
+        );
         let l = parse_label("//a/b:c").unwrap();
-        assert_eq!((l.package.as_deref(), l.target.as_str()), (Some("a/b"), "c"));
+        assert_eq!(
+            (l.package.as_deref(), l.target.as_str()),
+            (Some("a/b"), "c")
+        );
         let l = parse_label(":x").unwrap();
         assert_eq!((l.package, l.target.as_str()), (None, "x"));
         assert!(parse_label("//").is_none());
@@ -314,7 +348,10 @@ program_test(name = "t", deps = DEPS + ["//a"])
 
     #[test]
     fn module_name_is_read() {
-        assert_eq!(module_name("module(name = \"rattle\", version = \"1\")").as_deref(), Some("rattle"));
+        assert_eq!(
+            module_name("module(name = \"rattle\", version = \"1\")").as_deref(),
+            Some("rattle")
+        );
         assert_eq!(module_name("x"), None);
     }
 

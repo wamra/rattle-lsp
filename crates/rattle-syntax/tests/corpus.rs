@@ -491,7 +491,11 @@ fn string_literal(source: &str, at: usize) -> Option<(String, usize)> {
 }
 
 fn skip_space(source: &str, mut at: usize) -> usize {
-    while source.as_bytes().get(at).is_some_and(|b| b.is_ascii_whitespace()) {
+    while source
+        .as_bytes()
+        .get(at)
+        .is_some_and(|b| b.is_ascii_whitespace())
+    {
         at += 1;
     }
     at
@@ -552,7 +556,9 @@ fn upstream_cases(root: &Path) -> Vec<Case> {
                     continue;
                 };
                 let next = skip_space(&source, after);
-                let tail = source.get(next..(next + 160).min(source.len())).unwrap_or("");
+                let tail = source
+                    .get(next..(next + 160).min(source.len()))
+                    .unwrap_or("");
                 // The one-argument form: `name("..")`.
                 let closes = tail.starts_with(')');
                 match *call {
@@ -571,13 +577,20 @@ fn upstream_cases(root: &Path) -> Vec<Case> {
                             // The expected shape names the error, as in `Expected(CloseBrace) at`.
                             let expected = tail
                                 .strip_prefix(',')
-                                .and_then(|_| string_literal(&source, skip_space(&source, next + 1)))
+                                .and_then(|_| {
+                                    string_literal(&source, skip_space(&source, next + 1))
+                                })
                                 .map(|(e, _)| e)
                                 .unwrap_or_default();
                             let reject = expected.contains(" at ") && expected.contains('(')
-                                || ["ForbiddenCharacter", "ExpectedItem", "ExpectedLineBreak", "UnclosedBrace"]
-                                    .iter()
-                                    .any(|e| expected.contains(e));
+                                || [
+                                    "ForbiddenCharacter",
+                                    "ExpectedItem",
+                                    "ExpectedLineBreak",
+                                    "UnclosedBrace",
+                                ]
+                                .iter()
+                                .any(|e| expected.contains(e));
                             let wants = if reject { Wants::Reject } else { Wants::Accept };
                             add(arg, text, wants, "|", false);
                         }
@@ -628,7 +641,13 @@ fn upstream_cases(root: &Path) -> Vec<Case> {
                 if let (true, Some(wants)) = (bare, expectation(tail)) {
                     let body = tail.contains("parse_body");
                     for (position, text) in literals {
-                        add(position, text, wants, if body { "fn f() |" } else { "|" }, body);
+                        add(
+                            position,
+                            text,
+                            wants,
+                            if body { "fn f() |" } else { "|" },
+                            body,
+                        );
                     }
                 }
                 at += "for text in [".len();
@@ -693,9 +712,17 @@ fn report_upstream_tests(root: &Path) -> (usize, usize) {
             notes.push(format!(
                 "  DISAGREE {}: wants {} for {:?}; errors: {:?}",
                 case.origin,
-                if case.wants == Wants::Accept { "accept" } else { "reject" },
+                if case.wants == Wants::Accept {
+                    "accept"
+                } else {
+                    "reject"
+                },
                 case.text,
-                parsed.errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>()
+                parsed
+                    .errors
+                    .iter()
+                    .map(|e| e.message.clone())
+                    .collect::<Vec<_>>()
             ));
         }
     }
@@ -772,13 +799,19 @@ fn run(root: PathBuf) {
     assert_eq!(panics, 0, "the parser panicked");
     assert_eq!(lossy, 0, "the tree did not reproduce its input");
     // Regression guards, for the commit that `scripts/fetch-corpus.sh` pins.
-    assert_eq!(valid.clean, valid.files, "a file that the compiler accepts has errors");
+    assert_eq!(
+        valid.clean, valid.files,
+        "a file that the compiler accepts has errors"
+    );
     assert!(flagged >= same_line);
     assert!(
         goldens - same_line <= KNOWN_UNMATCHED_GOLDENS,
         "rejection regressed: {same_line} of {goldens} on the same line"
     );
-    assert_eq!(agree, cases, "the parser disagrees with an upstream parser test");
+    assert_eq!(
+        agree, cases,
+        "the parser disagrees with an upstream parser test"
+    );
 }
 
 /// The syntax errors of the goldens that are not reported on their line:

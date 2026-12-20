@@ -112,7 +112,10 @@ pub struct Targets {
 const CAND_CAP: usize = 200;
 
 fn kind_of(fi: &FileIndex, d: &Def) -> Option<SymKind> {
-    let in_impl = fi.defs.get(d.parent as usize).is_some_and(|p| matches!(p.kind, DefKind::Impl | DefKind::Trait));
+    let in_impl = fi
+        .defs
+        .get(d.parent as usize)
+        .is_some_and(|p| matches!(p.kind, DefKind::Impl | DefKind::Trait));
     Some(match d.kind {
         DefKind::Module | DefKind::ExternCrate => SymKind::Module,
         DefKind::Struct => SymKind::Struct,
@@ -158,22 +161,33 @@ impl Snapshot {
         // A module in its own file is best reached at the top of that file.
         if def.kind == DefKind::Module && def.has(flags::OUT_OF_LINE) {
             if let Some(crate::tables::ModTarget::File(f)) = self.tables.mod_target.get(&d) {
-                return Some(Loc { path: self.path(*f)?.to_path_buf(), span: Span::new(0, 0) });
+                return Some(Loc {
+                    path: self.path(*f)?.to_path_buf(),
+                    span: Span::new(0, 0),
+                });
             }
         }
-        let span = if def.name.is_empty() { Span::new(def.range.start, def.range.start) } else { def.name };
+        let span = if def.name.is_empty() {
+            Span::new(def.range.start, def.range.start)
+        } else {
+            def.name
+        };
         Some(Loc { path, span })
     }
 
     /// The candidate definitions of a name, narrowed to what a crate can see.
     pub fn candidate_defs(&self, kind: CandKind, name: &str, from: FileId) -> Vec<DefId> {
-        let Some(list) = self.tables.members_by_name.get(name) else { return Vec::new() };
+        let Some(list) = self.tables.members_by_name.get(name) else {
+            return Vec::new();
+        };
         let from_crate = self.crate_of(from);
         let mut out: Vec<DefId> = list
             .iter()
             .copied()
             .filter(|d| {
-                let Some(fi) = self.file(d.file) else { return false };
+                let Some(fi) = self.file(d.file) else {
+                    return false;
+                };
                 let def = &fi.defs[d.idx as usize];
                 let parent = fi.defs.get(def.parent as usize).map(|p| p.kind);
                 let kind_ok = match kind {
@@ -228,13 +242,18 @@ impl Snapshot {
                     defs.extend(ds.iter().copied());
                     conf = Confidence::Exact;
                 }
-                Res::Candidate { narrowed: Some(ds), .. } => {
+                Res::Candidate {
+                    narrowed: Some(ds), ..
+                } => {
                     defs.extend(ds.iter().copied());
                     if conf != Confidence::Exact {
                         conf = Confidence::Candidate;
                     }
                 }
-                Res::Candidate { kind, narrowed: None } => {
+                Res::Candidate {
+                    kind,
+                    narrowed: None,
+                } => {
                     let name = fi.slice(r.span).to_owned();
                     defs.extend(self.candidate_defs(*kind, &name, file));
                     by_name = Some((*kind, name));
@@ -248,7 +267,14 @@ impl Snapshot {
         if let Some(span) = span {
             defs.sort();
             defs.dedup();
-            return Some(Targets { span, defs, confidence: conf, is_decl: false, by_name, file });
+            return Some(Targets {
+                span,
+                defs,
+                confidence: conf,
+                is_decl: false,
+                by_name,
+                file,
+            });
         }
         let d = fi.def_name_at(offset)?;
         let def = &fi.defs[d as usize];
@@ -265,12 +291,22 @@ impl Snapshot {
     // ---- diagnostics and symbols ----
 
     pub fn diagnostics(&self, path: &Path) -> Vec<DiagData> {
-        let Some(fi) = self.id_of(path).and_then(|f| self.file(f)) else { return Vec::new() };
-        fi.errors.iter().map(|(s, m)| DiagData { span: *s, message: m.clone() }).collect()
+        let Some(fi) = self.id_of(path).and_then(|f| self.file(f)) else {
+            return Vec::new();
+        };
+        fi.errors
+            .iter()
+            .map(|(s, m)| DiagData {
+                span: *s,
+                message: m.clone(),
+            })
+            .collect()
     }
 
     pub fn document_symbols(&self, path: &Path) -> Vec<SymbolNode> {
-        let Some(fi) = self.id_of(path).and_then(|f| self.file(f)) else { return Vec::new() };
+        let Some(fi) = self.id_of(path).and_then(|f| self.file(f)) else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         for c in fi.children(0) {
             self.symbol_rec(fi, c, &mut out, 0);
@@ -289,14 +325,21 @@ impl Snapshot {
         let Some(kind) = kind_of(fi, d) else { return };
         let (name, selection) = if d.kind == DefKind::Impl {
             let head = fi.slice(Span::new(d.sig.start, d.sig.end));
-            (collapse(head), Span::new(d.sig.start, (d.sig.start + 4).min(d.range.end)))
+            (
+                collapse(head),
+                Span::new(d.sig.start, (d.sig.start + 4).min(d.range.end)),
+            )
         } else {
             (fi.slice(d.name).to_owned(), d.name)
         };
         if name.is_empty() {
             return;
         }
-        let selection = if d.range.encloses(selection) { selection } else { Span::new(d.range.start, d.range.start) };
+        let selection = if d.range.encloses(selection) {
+            selection
+        } else {
+            Span::new(d.range.start, d.range.start)
+        };
         let detail = match d.kind {
             DefKind::Fn => {
                 let mut s = collapse(fi.slice(d.sig));
@@ -311,7 +354,14 @@ impl Snapshot {
         for c in fi.children(idx) {
             self.symbol_rec(fi, c, &mut children, depth + 1);
         }
-        out.push(SymbolNode { name, detail, kind, range: d.range, selection, children });
+        out.push(SymbolNode {
+            name,
+            detail,
+            kind,
+            range: d.range,
+            selection,
+            children,
+        });
     }
 
     fn symbols(&self) -> &Vec<SymbolEntry> {
@@ -320,13 +370,23 @@ impl Snapshot {
             for (i, f) in self.files.iter().enumerate() {
                 let Some(fi) = f else { continue };
                 for (di, d) in fi.defs.iter().enumerate() {
-                    if d.kind.is_local() || d.name.is_empty() || matches!(d.kind, DefKind::Field | DefKind::Impl | DefKind::Ghost) {
+                    if d.kind.is_local()
+                        || d.name.is_empty()
+                        || matches!(d.kind, DefKind::Field | DefKind::Impl | DefKind::Ghost)
+                    {
                         continue;
                     }
                     let Some(kind) = kind_of(fi, d) else { continue };
                     let name = fi.slice(d.name).to_owned();
                     let container = container_name(fi, d.parent);
-                    v.push(SymbolEntry { lower: name.to_lowercase().chars().collect(), name, kind, container, file: FileId(i as u32), span: d.name });
+                    v.push(SymbolEntry {
+                        lower: name.to_lowercase().chars().collect(),
+                        name,
+                        kind,
+                        container,
+                        file: FileId(i as u32),
+                        span: d.name,
+                    });
                     let _ = di;
                 }
             }
@@ -336,14 +396,26 @@ impl Snapshot {
 
     /// Fuzzy (subsequence) search over every named item of the workspace.
     pub fn workspace_symbols(&self, query: &str, cap: usize) -> Vec<WsSymbol> {
-        let q: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+        let q: Vec<char> = query
+            .to_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         let mut scored: Vec<(u32, &SymbolEntry)> = Vec::new();
         for e in self.symbols() {
             if let Some(s) = fuzzy_score(&q, &e.lower) {
                 scored.push((s, e));
             }
         }
-        scored.sort_by(|a, b| (a.0, a.1.name.len(), &a.1.name, a.1.file, a.1.span.start).cmp(&(b.0, b.1.name.len(), &b.1.name, b.1.file, b.1.span.start)));
+        scored.sort_by(|a, b| {
+            (a.0, a.1.name.len(), &a.1.name, a.1.file, a.1.span.start).cmp(&(
+                b.0,
+                b.1.name.len(),
+                &b.1.name,
+                b.1.file,
+                b.1.span.start,
+            ))
+        });
         scored
             .into_iter()
             .take(cap)
@@ -352,7 +424,10 @@ impl Snapshot {
                     name: e.name.clone(),
                     kind: e.kind,
                     container: e.container.clone(),
-                    loc: Loc { path: self.path(e.file)?.to_path_buf(), span: e.span },
+                    loc: Loc {
+                        path: self.path(e.file)?.to_path_buf(),
+                        span: e.span,
+                    },
                 })
             })
             .collect()
@@ -361,7 +436,9 @@ impl Snapshot {
     // ---- definition and references ----
 
     pub fn definition(&self, path: &Path, offset: u32) -> Vec<Loc> {
-        let Some(t) = self.targets_at(path, offset) else { return Vec::new() };
+        let Some(t) = self.targets_at(path, offset) else {
+            return Vec::new();
+        };
         let mut out: Vec<Loc> = Vec::new();
         for d in t.defs {
             if let Some(l) = self.def_loc(d) {
@@ -375,7 +452,9 @@ impl Snapshot {
 
     /// All references to what is at `offset`: exact ones, and candidates by name.
     pub fn references(&self, path: &Path, offset: u32, include_decl: bool) -> Vec<RefLoc> {
-        let Some(t) = self.targets_at(path, offset) else { return Vec::new() };
+        let Some(t) = self.targets_at(path, offset) else {
+            return Vec::new();
+        };
         self.references_of(&t.defs, include_decl)
     }
 
@@ -385,7 +464,9 @@ impl Snapshot {
         // Names whose by-name candidates could reach one of these members.
         let mut names: HashMap<String, Vec<(CandKind, Option<usize>)>> = HashMap::new();
         for &d in defs {
-            let Some(fi) = self.file(d.file) else { continue };
+            let Some(fi) = self.file(d.file) else {
+                continue;
+            };
             let def = &fi.defs[d.idx as usize];
             if def.has(flags::MEMBER) && !def.name.is_empty() {
                 let k = match def.kind {
@@ -393,14 +474,19 @@ impl Snapshot {
                     DefKind::Fn => CandKind::Method,
                     _ => CandKind::Assoc,
                 };
-                names.entry(fi.slice(def.name).to_owned()).or_default().push((k, self.crate_of(d.file)));
+                names
+                    .entry(fi.slice(def.name).to_owned())
+                    .or_default()
+                    .push((k, self.crate_of(d.file)));
             }
             if include_decl && !def.name.is_empty() {
                 found.insert((d.file, def.name), Confidence::Exact);
             }
         }
         for (i, fr) in self.res.iter().enumerate() {
-            let (Some(fr), Some(fi)) = (fr, &self.files[i]) else { continue };
+            let (Some(fr), Some(fi)) = (fr, &self.files[i]) else {
+                continue;
+            };
             let file = FileId(i as u32);
             for d in &want {
                 if let Some(v) = fr.by_target.get(d) {
@@ -410,17 +496,25 @@ impl Snapshot {
                 }
                 if let Some(v) = fr.by_cand_target.get(d) {
                     for &r in v {
-                        found.entry((file, fi.refs[r as usize].span)).or_insert(Confidence::Candidate);
+                        found
+                            .entry((file, fi.refs[r as usize].span))
+                            .or_insert(Confidence::Candidate);
                     }
                 }
             }
             for (name, kinds) in &names {
-                let Some(v) = fr.by_cand_name.get(name.as_str()) else { continue };
+                let Some(v) = fr.by_cand_name.get(name.as_str()) else {
+                    continue;
+                };
                 let my_crate = self.crate_of(file);
                 for &r in v {
-                    let Res::Candidate { kind, .. } = &fr.res[r as usize] else { continue };
+                    let Res::Candidate { kind, .. } = &fr.res[r as usize] else {
+                        continue;
+                    };
                     let ok = kinds.iter().any(|(k, dc)| {
-                        let compat = *k == *kind || (*kind == CandKind::Assoc && *k != CandKind::Field) || (*k == CandKind::Assoc && *kind == CandKind::Method);
+                        let compat = *k == *kind
+                            || (*kind == CandKind::Assoc && *k != CandKind::Field)
+                            || (*k == CandKind::Assoc && *kind == CandKind::Method);
                         let vis = match (my_crate, dc) {
                             (Some(a), Some(b)) => self.tables.crate_sees(a, *b),
                             _ => true,
@@ -428,14 +522,24 @@ impl Snapshot {
                         compat && vis
                     });
                     if ok {
-                        found.entry((file, fi.refs[r as usize].span)).or_insert(Confidence::Candidate);
+                        found
+                            .entry((file, fi.refs[r as usize].span))
+                            .or_insert(Confidence::Candidate);
                     }
                 }
             }
         }
         let mut out: Vec<RefLoc> = found
             .into_iter()
-            .filter_map(|((f, span), confidence)| Some(RefLoc { loc: Loc { path: self.path(f)?.to_path_buf(), span }, confidence }))
+            .filter_map(|((f, span), confidence)| {
+                Some(RefLoc {
+                    loc: Loc {
+                        path: self.path(f)?.to_path_buf(),
+                        span,
+                    },
+                    confidence,
+                })
+            })
             .collect();
         out.sort_by(|a, b| (&a.loc.path, a.loc.span.start).cmp(&(&b.loc.path, b.loc.span.start)));
         out
@@ -449,7 +553,16 @@ impl Snapshot {
             return None;
         }
         let mut md = String::new();
-        let shown: Vec<DefId> = t.defs.iter().copied().take(if t.confidence == Confidence::Exact { 4 } else { 5 }).collect();
+        let shown: Vec<DefId> = t
+            .defs
+            .iter()
+            .copied()
+            .take(if t.confidence == Confidence::Exact {
+                4
+            } else {
+                5
+            })
+            .collect();
         for (i, d) in shown.iter().enumerate() {
             if i > 0 {
                 md.push_str("\n---\n");
@@ -466,22 +579,29 @@ impl Snapshot {
                 if t.defs.len() == 1 { "" } else { "s" }
             ));
         }
-        Some(HoverData { markdown: md, range: t.span })
+        Some(HoverData {
+            markdown: md,
+            range: t.span,
+        })
     }
 
     fn describe(&self, d: DefId, md: &mut String) {
         let Some(fi) = self.file(d.file) else { return };
-        let Some(def) = fi.defs.get(d.idx as usize) else { return };
+        let Some(def) = fi.defs.get(d.idx as usize) else {
+            return;
+        };
         let sig = collapse_keep_lines(fi.slice(def.sig));
-        let elided = def.sig.end < def.range.end && !fi.slice(Span::new(def.sig.end, def.range.end)).trim_start().starts_with(';');
+        let elided = def.sig.end < def.range.end
+            && !fi
+                .slice(Span::new(def.sig.end, def.range.end))
+                .trim_start()
+                .starts_with(';');
         let body = if def.kind.is_local() {
             match def.kind {
                 DefKind::Local => format!("let {}", fi.slice(def.name)),
                 DefKind::Label => fi.slice(def.name).to_owned(),
                 _ => collapse(fi.slice(def.range)),
             }
-        } else if elided && matches!(def.kind, DefKind::Fn) {
-            format!("{sig} {{ .. }}")
         } else if elided {
             format!("{sig} {{ .. }}")
         } else {
@@ -499,7 +619,12 @@ impl Snapshot {
             md.push_str(&doc);
             md.push('\n');
         }
-        let clauses: Vec<&Span> = fi.contracts.iter().filter(|(f, _)| *f == d.idx).map(|(_, s)| s).collect();
+        let clauses: Vec<&Span> = fi
+            .contracts
+            .iter()
+            .filter(|(f, _)| *f == d.idx)
+            .map(|(_, s)| s)
+            .collect();
         if !clauses.is_empty() {
             md.push_str("\n**Contract**\n```rattle\n");
             for c in clauses {
@@ -527,8 +652,15 @@ impl Snapshot {
     }
 
     fn display_path(&self, p: &Path, c: usize) -> String {
-        let base = self.tables.crates.get(c).map(|c| c.pkg_dir.clone()).unwrap_or_default();
-        p.strip_prefix(&base).map(|r| r.display().to_string()).unwrap_or_else(|_| p.display().to_string())
+        let base = self
+            .tables
+            .crates
+            .get(c)
+            .map(|c| c.pkg_dir.clone())
+            .unwrap_or_default();
+        p.strip_prefix(&base)
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|_| p.display().to_string())
     }
 
     // ---- call hierarchy ----
@@ -537,7 +669,10 @@ impl Snapshot {
         let fi = self.file(d.file)?;
         let def = fi.defs.get(d.idx as usize)?;
         let kind = kind_of(fi, def)?;
-        let crate_name = self.crate_of(d.file).and_then(|c| self.tables.crates.get(c)).map(|c| c.name.clone());
+        let crate_name = self
+            .crate_of(d.file)
+            .and_then(|c| self.tables.crates.get(c))
+            .map(|c| c.name.clone());
         let mut detail = crate_name.unwrap_or_default();
         if confidence == Confidence::Candidate {
             if !detail.is_empty() {
@@ -548,7 +683,11 @@ impl Snapshot {
         Some(CallItemData {
             name: fi.slice(def.name).to_owned(),
             kind,
-            detail: if detail.is_empty() { None } else { Some(detail) },
+            detail: if detail.is_empty() {
+                None
+            } else {
+                Some(detail)
+            },
             path: self.path(d.file)?.to_path_buf(),
             range: def.range,
             selection: def.name,
@@ -558,8 +697,14 @@ impl Snapshot {
     fn def_of_item(&self, item: &CallItemData) -> Option<DefId> {
         let file = self.file_of_path(&item.path)?;
         let fi = self.file(file)?;
-        let idx = fi.defs.iter().position(|d| d.name == item.selection && d.kind == DefKind::Fn)?;
-        Some(DefId { file, idx: idx as u32 })
+        let idx = fi
+            .defs
+            .iter()
+            .position(|d| d.name == item.selection && d.kind == DefKind::Fn)?;
+        Some(DefId {
+            file,
+            idx: idx as u32,
+        })
     }
 
     fn enclosing_fn(fi: &FileIndex, offset: u32) -> Option<u32> {
@@ -579,7 +724,10 @@ impl Snapshot {
         let mut out = Vec::new();
         if let Some(t) = self.targets_at(path, offset) {
             for d in &t.defs {
-                if self.file(d.file).is_some_and(|fi| fi.defs[d.idx as usize].kind == DefKind::Fn) {
+                if self
+                    .file(d.file)
+                    .is_some_and(|fi| fi.defs[d.idx as usize].kind == DefKind::Fn)
+                {
                     out.extend(self.call_item(*d, t.confidence));
                 }
             }
@@ -595,18 +743,30 @@ impl Snapshot {
     }
 
     pub fn incoming_calls(&self, item: &CallItemData) -> Vec<CallEdgeData> {
-        let Some(target) = self.def_of_item(item) else { return Vec::new() };
+        let Some(target) = self.def_of_item(item) else {
+            return Vec::new();
+        };
         let mut groups: HashMap<DefId, (Vec<Span>, bool, bool)> = HashMap::new();
         let refs = self.references_of(&[target], false);
         for r in refs {
-            let Some(file) = self.id_of(&r.loc.path) else { continue };
+            let Some(file) = self.id_of(&r.loc.path) else {
+                continue;
+            };
             let Some(fi) = self.file(file) else { continue };
             // Only call sites count.
-            let Some(ri) = fi.refs_at(r.loc.span.start).into_iter().find(|&i| fi.refs[i as usize].span == r.loc.span) else { continue };
+            let Some(ri) = fi
+                .refs_at(r.loc.span.start)
+                .into_iter()
+                .find(|&i| fi.refs[i as usize].span == r.loc.span)
+            else {
+                continue;
+            };
             if fi.refs[ri as usize].flags & ref_flags::CALL == 0 {
                 continue;
             }
-            let Some(caller) = Self::enclosing_fn(fi, r.loc.span.start) else { continue };
+            let Some(caller) = Self::enclosing_fn(fi, r.loc.span.start) else {
+                continue;
+            };
             let e = groups.entry(DefId { file, idx: caller }).or_default();
             e.0.push(r.loc.span);
             if r.confidence == Confidence::Exact {
@@ -618,20 +778,34 @@ impl Snapshot {
         let mut out: Vec<CallEdgeData> = groups
             .into_iter()
             .filter_map(|(caller, (sites, exact, _cand))| {
-                let conf = if exact { Confidence::Exact } else { Confidence::Candidate };
+                let conf = if exact {
+                    Confidence::Exact
+                } else {
+                    Confidence::Candidate
+                };
                 let item = self.call_item(caller, conf)?;
                 let mut call_sites = sites;
                 call_sites.sort_by_key(|s| s.start);
-                Some(CallEdgeData { item, call_sites, confidence: conf })
+                Some(CallEdgeData {
+                    item,
+                    call_sites,
+                    confidence: conf,
+                })
             })
             .collect();
-        out.sort_by(|a, b| (&a.item.path, a.item.selection.start).cmp(&(&b.item.path, b.item.selection.start)));
+        out.sort_by(|a, b| {
+            (&a.item.path, a.item.selection.start).cmp(&(&b.item.path, b.item.selection.start))
+        });
         out
     }
 
     pub fn outgoing_calls(&self, item: &CallItemData) -> Vec<CallEdgeData> {
-        let Some(me) = self.def_of_item(item) else { return Vec::new() };
-        let (Some(fi), Some(fr)) = (self.file(me.file), self.file_res(me.file)) else { return Vec::new() };
+        let Some(me) = self.def_of_item(item) else {
+            return Vec::new();
+        };
+        let (Some(fi), Some(fr)) = (self.file(me.file), self.file_res(me.file)) else {
+            return Vec::new();
+        };
         let range = fi.defs[me.idx as usize].range;
         let mut groups: HashMap<DefId, (Vec<Span>, Confidence)> = HashMap::new();
         for (i, r) in fi.refs.iter().enumerate() {
@@ -644,14 +818,26 @@ impl Snapshot {
             let (defs, conf): (Vec<DefId>, Confidence) = match &fr.res[i] {
                 Res::Exact(d) => (vec![*d], Confidence::Exact),
                 Res::ExactMany(ds) => (ds.to_vec(), Confidence::Exact),
-                Res::Candidate { narrowed: Some(ds), .. } => (ds.to_vec(), Confidence::Candidate),
-                Res::Candidate { kind, narrowed: None } => {
-                    (self.candidate_defs(*kind, fi.slice(r.span), me.file).into_iter().take(20).collect(), Confidence::Candidate)
-                }
+                Res::Candidate {
+                    narrowed: Some(ds), ..
+                } => (ds.to_vec(), Confidence::Candidate),
+                Res::Candidate {
+                    kind,
+                    narrowed: None,
+                } => (
+                    self.candidate_defs(*kind, fi.slice(r.span), me.file)
+                        .into_iter()
+                        .take(20)
+                        .collect(),
+                    Confidence::Candidate,
+                ),
                 _ => continue,
             };
             for d in defs {
-                if self.file(d.file).is_some_and(|f| f.defs[d.idx as usize].kind == DefKind::Fn) {
+                if self
+                    .file(d.file)
+                    .is_some_and(|f| f.defs[d.idx as usize].kind == DefKind::Fn)
+                {
                     let e = groups.entry(d).or_insert((Vec::new(), conf));
                     e.0.push(r.span);
                     if conf == Confidence::Exact {
@@ -666,10 +852,16 @@ impl Snapshot {
                 let item = self.call_item(callee, conf)?;
                 sites.sort_by_key(|s| s.start);
                 sites.dedup();
-                Some(CallEdgeData { item, call_sites: sites, confidence: conf })
+                Some(CallEdgeData {
+                    item,
+                    call_sites: sites,
+                    confidence: conf,
+                })
             })
             .collect();
-        out.sort_by(|a, b| (&a.item.path, a.item.selection.start).cmp(&(&b.item.path, b.item.selection.start)));
+        out.sort_by(|a, b| {
+            (&a.item.path, a.item.selection.start).cmp(&(&b.item.path, b.item.selection.start))
+        });
         out
     }
 
@@ -702,12 +894,21 @@ fn container_name(fi: &FileIndex, parent: u32) -> Option<String> {
 fn collapse_keep_lines(s: &str) -> String {
     // Keep the author's line breaks but drop leading indentation common to all lines.
     let lines: Vec<&str> = s.lines().collect();
-    let indent = lines.iter().skip(1).filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
+    let indent = lines
+        .iter()
+        .skip(1)
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
     let mut out = String::new();
     for (i, l) in lines.iter().enumerate() {
         if i > 0 {
             out.push('\n');
-            out.push_str(l.get(indent.min(l.len() - l.trim_start().len())..).unwrap_or(l));
+            out.push_str(
+                l.get(indent.min(l.len() - l.trim_start().len())..)
+                    .unwrap_or(l),
+            );
         } else {
             out.push_str(l);
         }
@@ -719,7 +920,15 @@ fn collapse_keep_lines(s: &str) -> String {
 pub fn doc_comment(text: &str, start: u32) -> String {
     let before = &text[..(start as usize).min(text.len())];
     let mut lines: Vec<&str> = Vec::new();
-    for l in before.lines().rev().skip(if before.ends_with('\n') || before.is_empty() { 0 } else { 1 }) {
+    for l in before
+        .lines()
+        .rev()
+        .skip(if before.ends_with('\n') || before.is_empty() {
+            0
+        } else {
+            1
+        })
+    {
         let t = l.trim_start();
         if let Some(rest) = t.strip_prefix("///") {
             lines.push(rest.strip_prefix(' ').unwrap_or(rest));

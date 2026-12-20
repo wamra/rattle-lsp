@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::ControlFlow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
@@ -11,14 +12,14 @@ use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyIncomingCallsParams, CallHierarchyItem,
     CallHierarchyOutgoingCall, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
     CallHierarchyServerCapability, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams,
-    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents,
-    DocumentChanges, HoverParams, HoverProviderCapability, InitializeParams, MarkupContent,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentChanges, DocumentSymbol,
+    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse,
+    Hover, HoverContents, HoverParams, HoverProviderCapability, InitializeParams, MarkupContent,
     MarkupKind, NumberOrString, OneOf, OptionalVersionedTextDocumentIdentifier,
     PrepareRenameResponse, PublishDiagnosticsParams, ReferenceParams, RenameOptions, RenameParams,
-    SaveOptions, ServerCapabilities, SymbolInformation, TextDocumentEdit, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceEdit,
-    WorkspaceSymbolParams, WorkspaceSymbolResponse,
+    SaveOptions, ServerCapabilities, SymbolInformation, TextDocumentEdit,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Uri, WorkspaceEdit, WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -55,7 +56,10 @@ struct HandlerError {
 
 impl HandlerError {
     fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        HandlerError { code, message: message.into() }
+        HandlerError {
+            code,
+            message: message.into(),
+        }
     }
 }
 
@@ -70,7 +74,10 @@ fn refused(r: &analysis::RenameRefusal) -> HandlerError {
 }
 
 fn not_open() -> HandlerError {
-    HandlerError::new(ErrorCode::RequestFailed, "Rename refused: the document is not open.")
+    HandlerError::new(
+        ErrorCode::RequestFailed,
+        "Rename refused: the document is not open.",
+    )
 }
 
 fn parse<P: DeserializeOwned>(params: Value) -> Result<P, HandlerError> {
@@ -79,8 +86,12 @@ fn parse<P: DeserializeOwned>(params: Value) -> Result<P, HandlerError> {
 }
 
 fn to_json<T: serde::Serialize>(value: T) -> HandlerResult {
-    serde_json::to_value(value)
-        .map_err(|e| HandlerError::new(ErrorCode::InternalError, format!("serialization failed: {e}")))
+    serde_json::to_value(value).map_err(|e| {
+        HandlerError::new(
+            ErrorCode::InternalError,
+            format!("serialization failed: {e}"),
+        )
+    })
 }
 
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -103,13 +114,20 @@ pub fn capabilities(encoding: PositionEncoding) -> ServerCapabilities {
 pub fn capabilities_for(encoding: PositionEncoding, features: &Features) -> ServerCapabilities {
     ServerCapabilities {
         position_encoding: Some(encoding.kind()),
-        text_document_sync: Some(TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
-            open_close: Some(true),
-            change: Some(TextDocumentSyncKind::INCREMENTAL),
-            will_save: None,
-            will_save_wait_until: None,
-            save: Some(SaveOptions { include_text: Some(false) }.into()),
-        })),
+        text_document_sync: Some(TextDocumentSyncCapability::Options(
+            TextDocumentSyncOptions {
+                open_close: Some(true),
+                change: Some(TextDocumentSyncKind::INCREMENTAL),
+                will_save: None,
+                will_save_wait_until: None,
+                save: Some(
+                    SaveOptions {
+                        include_text: Some(false),
+                    }
+                    .into(),
+                ),
+            },
+        )),
         document_symbol_provider: Some(OneOf::Left(true)),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
@@ -136,7 +154,14 @@ pub struct Server {
     /// The client accepts `documentChanges` in a workspace edit.
     document_changes: bool,
     shutdown_requested: bool,
+    /// What was last published for each open document.
+    published: HashMap<Uri, Vec<analysis::Diag>>,
+    /// The analysis generation the diagnostics were last checked against.
+    seen_generation: u64,
 }
+
+/// How often the loop looks for a newer analysis while background work runs.
+const BACKGROUND_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Runs a full session on `connection`: handshake, then the message loop
 /// until `exit`. Returns `Ok` after a clean `shutdown` + `exit`.
@@ -184,7 +209,10 @@ impl Server {
             .workspace_folders
             .unwrap_or_default()
             .into_iter()
-            .map(|f| Folder { uri: f.uri, name: f.name })
+            .map(|f| Folder {
+                uri: f.uri,
+                name: f.name,
+            })
             .collect();
         let workspace = Workspace::new(root_uri, folders);
 
@@ -212,6 +240,8 @@ impl Server {
             encoding,
             document_changes,
             shutdown_requested: false,
+            published: HashMap::new(),
+            seen_generation: 0,
         })
     }
 
@@ -232,22 +262,68 @@ impl Server {
 
     pub fn main_loop(mut self) -> Result<(), ServerError> {
         loop {
-            let msg = match self.connection.receiver.recv() {
-                Ok(m) => m,
-                Err(_) if self.shutdown_requested => return Ok(()),
-                Err(_) => return Err(ServerError::new("connection closed without exit")),
-            };
-            match msg {
-                Message::Request(req) => self.on_request(req)?,
-                Message::Notification(n) if n.method == "exit" => {
-                    return if self.shutdown_requested {
-                        Ok(())
-                    } else {
-                        Err(ServerError::new("exit received before shutdown"))
-                    };
+            let received = if self.analysis.busy() {
+                match self.connection.receiver.recv_timeout(BACKGROUND_POLL) {
+                    Ok(m) => Ok(m),
+                    Err(e) if e.is_timeout() => {
+                        self.refresh_diagnostics();
+                        continue;
+                    }
+                    Err(_) => Err(()),
                 }
-                Message::Notification(n) => self.on_notification(n)?,
-                Message::Response(_) => {}
+            } else {
+                self.connection.receiver.recv().map_err(|_| ())
+            };
+            let msg = match received {
+                Ok(m) => m,
+                Err(()) if self.shutdown_requested => return Ok(()),
+                Err(()) => return Err(ServerError::new("connection closed without exit")),
+            };
+            let outcome = self.dispatch(msg)?;
+            if outcome.is_break() {
+                return Ok(());
+            }
+            self.refresh_diagnostics();
+        }
+    }
+
+    fn dispatch(&mut self, msg: Message) -> Result<ControlFlow<()>, ServerError> {
+        match msg {
+            Message::Request(req) => self.on_request(req)?,
+            Message::Notification(n) if n.method == "exit" => {
+                return if self.shutdown_requested {
+                    Ok(ControlFlow::Break(()))
+                } else {
+                    Err(ServerError::new("exit received before shutdown"))
+                };
+            }
+            Message::Notification(n) => self.on_notification(n)?,
+            Message::Response(_) => {}
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// When a newer analysis has landed since the last look, publishes the
+    /// diagnostics of every open document whose list changed.
+    fn refresh_diagnostics(&mut self) {
+        let generation = self.analysis.generation();
+        if generation == self.seen_generation {
+            return;
+        }
+        self.seen_generation = generation;
+        for uri in self.documents.uris() {
+            let current = match catch_unwind(AssertUnwindSafe(|| self.analysis.diagnostics(&uri))) {
+                Ok(d) => d,
+                Err(_) => continue,
+            };
+            if self.published.get(&uri) != Some(&current) {
+                if let Err(e) = self.publish_diagnostics(&uri) {
+                    log(&format!(
+                        "publishing diagnostics for {}: {}",
+                        uri.as_str(),
+                        e.message
+                    ));
+                }
             }
         }
     }
@@ -300,7 +376,9 @@ impl Server {
             "callHierarchy/outgoingCalls" if self.features.call_hierarchy => {
                 self.outgoing_calls(parse(params)?)
             }
-            "textDocument/prepareRename" if self.features.rename => self.prepare_rename(parse(params)?),
+            "textDocument/prepareRename" if self.features.rename => {
+                self.prepare_rename(parse(params)?)
+            }
             "textDocument/rename" if self.features.rename => self.rename(parse(params)?),
             _ => Err(HandlerError::new(
                 ErrorCode::MethodNotFound,
@@ -311,7 +389,9 @@ impl Server {
 
     fn on_notification(&mut self, n: Notification) -> Result<(), ServerError> {
         let Notification { method, params } = n;
-        let outcome = catch_unwind(AssertUnwindSafe(|| self.handle_notification(&method, params)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            self.handle_notification(&method, params)
+        }));
         match outcome {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => {
@@ -319,7 +399,10 @@ impl Server {
                 Ok(())
             }
             Err(payload) => {
-                log(&format!("panic while handling {method}: {}", panic_message(payload.as_ref())));
+                log(&format!(
+                    "panic while handling {method}: {}",
+                    panic_message(payload.as_ref())
+                ));
                 Ok(())
             }
         }
@@ -330,7 +413,9 @@ impl Server {
             "textDocument/didOpen" => {
                 let p: DidOpenTextDocumentParams = parse(params)?;
                 let item = p.text_document;
-                let doc = self.documents.open(item.uri.clone(), item.version, item.text);
+                let doc = self
+                    .documents
+                    .open(item.uri.clone(), item.version, item.text);
                 let text = doc.text.clone();
                 self.analysis.set_file(&item.uri, Some(text));
                 self.publish_diagnostics(&item.uri)
@@ -373,21 +458,39 @@ impl Server {
     }
 
     /// Publishes the diagnostics for `uri`; an empty list when it is not open.
-    fn publish_diagnostics(&self, uri: &Uri) -> Result<(), HandlerError> {
-        let (diagnostics, version) = match self.documents.get(uri) {
+    fn publish_diagnostics(&mut self, uri: &Uri) -> Result<(), HandlerError> {
+        let (diagnostics, version, raw) = match self.documents.get(uri) {
             Some(doc) => {
                 let mut resolver = self.resolver();
-                let diags = self.analysis.diagnostics(uri);
+                let raw = self.analysis.diagnostics(uri);
                 (
-                    diags.iter().map(|d| convert_diag(d, &doc.index, &mut resolver)).collect(),
+                    raw.iter()
+                        .map(|d| convert_diag(d, &doc.index, &mut resolver))
+                        .collect(),
                     Some(doc.version),
+                    Some(raw),
                 )
             }
-            None => (Vec::new(), None),
+            None => (Vec::new(), None, None),
         };
-        let params = PublishDiagnosticsParams { uri: uri.clone(), diagnostics, version };
-        self.send(Notification::new("textDocument/publishDiagnostics".to_owned(), params))
-            .map_err(|e| HandlerError::new(ErrorCode::InternalError, e.to_string()))
+        match raw {
+            Some(r) => {
+                self.published.insert(uri.clone(), r);
+            }
+            None => {
+                self.published.remove(uri);
+            }
+        }
+        let params = PublishDiagnosticsParams {
+            uri: uri.clone(),
+            diagnostics,
+            version,
+        };
+        self.send(Notification::new(
+            "textDocument/publishDiagnostics".to_owned(),
+            params,
+        ))
+        .map_err(|e| HandlerError::new(ErrorCode::InternalError, e.to_string()))
     }
 
     fn document_symbol(&self, p: DocumentSymbolParams) -> HandlerResult {
@@ -412,7 +515,9 @@ impl Server {
         };
         let offset = doc.index.offset(pos.position);
         let locations = self.analysis.definition(&uri, offset);
-        to_json(GotoDefinitionResponse::Array(self.resolver().locations(&locations)))
+        to_json(GotoDefinitionResponse::Array(
+            self.resolver().locations(&locations),
+        ))
     }
 
     fn references(&self, p: ReferenceParams) -> HandlerResult {
@@ -423,7 +528,9 @@ impl Server {
         };
         let offset = doc.index.offset(pos.position);
         // Exact uses first, then the ones matched by name only.
-        let mut hits = self.analysis.references_ranked(&uri, offset, p.context.include_declaration);
+        let mut hits = self
+            .analysis
+            .references_ranked(&uri, offset, p.context.include_declaration);
         hits.sort_by_key(|h| h.candidate);
         let locations: Vec<analysis::Location> = hits.into_iter().map(|h| h.location).collect();
         to_json(self.resolver().locations(&locations))
@@ -537,13 +644,19 @@ impl Server {
             let Some(index) = resolver.index(&f.uri) else {
                 return Err(HandlerError::new(
                     ErrorCode::RequestFailed,
-                    format!("Rename refused: the text of {} is not available.", f.uri.as_str()),
+                    format!(
+                        "Rename refused: the text of {} is not available.",
+                        f.uri.as_str()
+                    ),
                 ));
             };
             let list = f
                 .edits
                 .iter()
-                .map(|e| lsp_types::TextEdit { range: index.range(e.range), new_text: e.new_text.clone() })
+                .map(|e| lsp_types::TextEdit {
+                    range: index.range(e.range),
+                    new_text: e.new_text.clone(),
+                })
                 .collect();
             let version = self.documents.get(&f.uri).map(|d| d.version);
             per_file.push((f.uri.clone(), version, list));
@@ -564,7 +677,12 @@ impl Server {
             }
         } else {
             WorkspaceEdit {
-                changes: Some(per_file.into_iter().map(|(uri, _, edits)| (uri, edits)).collect()),
+                changes: Some(
+                    per_file
+                        .into_iter()
+                        .map(|(uri, _, edits)| (uri, edits))
+                        .collect(),
+                ),
                 document_changes: None,
                 change_annotations: None,
             }
@@ -615,10 +733,16 @@ impl Resolver<'_> {
 
     fn location(&mut self, loc: &analysis::Location) -> Option<lsp_types::Location> {
         let Some(index) = self.index(&loc.uri) else {
-            log(&format!("no text for {}; dropping location", loc.uri.as_str()));
+            log(&format!(
+                "no text for {}; dropping location",
+                loc.uri.as_str()
+            ));
             return None;
         };
-        Some(lsp_types::Location { uri: loc.uri.clone(), range: index.range(loc.range) })
+        Some(lsp_types::Location {
+            uri: loc.uri.clone(),
+            range: index.range(loc.range),
+        })
     }
 
     fn locations(&mut self, locs: &[analysis::Location]) -> Vec<lsp_types::Location> {
@@ -645,9 +769,12 @@ fn convert_diag(
         .related
         .iter()
         .filter_map(|r| {
-            resolver.location(&r.location).map(|location| {
-                lsp_types::DiagnosticRelatedInformation { location, message: r.message.clone() }
-            })
+            resolver
+                .location(&r.location)
+                .map(|location| lsp_types::DiagnosticRelatedInformation {
+                    location,
+                    message: r.message.clone(),
+                })
         })
         .collect();
     lsp_types::Diagnostic {
@@ -656,7 +783,11 @@ fn convert_diag(
         code: d.code.clone().map(NumberOrString::String),
         source: Some("rattle".to_owned()),
         message: d.message.clone(),
-        related_information: if related.is_empty() { None } else { Some(related) },
+        related_information: if related.is_empty() {
+            None
+        } else {
+            Some(related)
+        },
         ..lsp_types::Diagnostic::default()
     }
 }
@@ -684,7 +815,11 @@ fn convert_kind(k: analysis::SymbolKind) -> lsp_types::SymbolKind {
 
 #[allow(deprecated)]
 fn convert_symbol(s: &analysis::Symbol, index: &LineIndex) -> DocumentSymbol {
-    let children: Vec<DocumentSymbol> = s.children.iter().map(|c| convert_symbol(c, index)).collect();
+    let children: Vec<DocumentSymbol> = s
+        .children
+        .iter()
+        .map(|c| convert_symbol(c, index))
+        .collect();
     DocumentSymbol {
         name: s.name.clone(),
         detail: s.detail.clone(),
@@ -693,11 +828,18 @@ fn convert_symbol(s: &analysis::Symbol, index: &LineIndex) -> DocumentSymbol {
         deprecated: None,
         range: index.range(s.range),
         selection_range: index.range(s.selection_range),
-        children: if children.is_empty() { None } else { Some(children) },
+        children: if children.is_empty() {
+            None
+        } else {
+            Some(children)
+        },
     }
 }
 
-fn convert_call_item(item: &analysis::CallItem, resolver: &mut Resolver<'_>) -> Option<CallHierarchyItem> {
+fn convert_call_item(
+    item: &analysis::CallItem,
+    resolver: &mut Resolver<'_>,
+) -> Option<CallHierarchyItem> {
     let index = resolver.index(&item.uri)?;
     Some(CallHierarchyItem {
         name: item.name.clone(),
@@ -717,7 +859,12 @@ fn convert_call_item(item: &analysis::CallItem, resolver: &mut Resolver<'_>) -> 
 }
 
 fn parse_call_item(item: &CallHierarchyItem) -> Result<analysis::CallItem, HandlerError> {
-    let bad = || HandlerError::new(ErrorCode::InvalidParams, "call hierarchy item has no valid data");
+    let bad = || {
+        HandlerError::new(
+            ErrorCode::InvalidParams,
+            "call hierarchy item has no valid data",
+        )
+    };
     let data = item.data.as_ref().ok_or_else(bad)?;
     let pair = |key: &str| -> Option<analysis::ByteRange> {
         let a = data.get(key)?.as_array()?;

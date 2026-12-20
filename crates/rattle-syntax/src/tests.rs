@@ -75,11 +75,34 @@ fn main() { println!("{}", 1); }
 "#;
     let root = assert_clean(text);
     for kind in [
-        USE, MODULE, EXTERN_CRATE, CONST, STATIC, TYPE_ALIAS, STRUCT, ENUM, TRAIT, IMPL,
-        EXTERN_BLOCK, MACRO_RULES, GHOST_USE, GHOST_ITEM, FN, ATTR, USE_TREE_LIST, RENAME,
-        VARIANT, WHERE_CLAUSE, ABI, VISIBILITY,
+        USE,
+        MODULE,
+        EXTERN_CRATE,
+        CONST,
+        STATIC,
+        TYPE_ALIAS,
+        STRUCT,
+        ENUM,
+        TRAIT,
+        IMPL,
+        EXTERN_BLOCK,
+        MACRO_RULES,
+        GHOST_USE,
+        GHOST_ITEM,
+        FN,
+        ATTR,
+        USE_TREE_LIST,
+        RENAME,
+        VARIANT,
+        WHERE_CLAUSE,
+        ABI,
+        VISIBILITY,
     ] {
-        assert!(count(&root, kind) > 0, "no {kind:?} in\n{}", debug_tree(&root));
+        assert!(
+            count(&root, kind) > 0,
+            "no {kind:?} in\n{}",
+            debug_tree(&root)
+        );
     }
     // `twice!(1);` is a macro call item.
     assert!(top_kinds(&root).contains(&MACRO_CALL));
@@ -99,7 +122,11 @@ fn contract_clauses_hold_antt_text() {
     let clauses: Vec<_> = f.contract_clauses().collect();
     assert_eq!(clauses[0].keyword().expect("kw").text(), "requires");
     assert_eq!(clauses[2].name().expect("name").text(), "r");
-    assert!(clauses[2].body().expect("body").inner_text().contains("in a comment"));
+    assert!(clauses[2]
+        .body()
+        .expect("body")
+        .inner_text()
+        .contains("in a comment"));
     assert_eq!(f.body().expect("body").syntax().kind(), BLOCK_EXPR);
 }
 
@@ -135,14 +162,19 @@ fn generics_where_clauses_and_bounds() {
     assert_clean(
         "fn f<'a, T: 'a + Clone + ?Sized, const N: usize = 3, level l>(x: &'a T) where T: for<'b> Fn(&'b u8) -> u8, 'a: 'static, logic h, l >= 1 { }",
     );
-    let root = assert_clean("fn f<T>() -> Vec<Vec<T>> where Vec<Vec<T>>: Sized { let x: Vec<Vec<u8>> = vec![]; }");
+    let root = assert_clean(
+        "fn f<T>() -> Vec<Vec<T>> where Vec<Vec<T>>: Sized { let x: Vec<Vec<u8>> = vec![]; }",
+    );
     assert_eq!(count(&root, WHERE_PRED), 1);
 }
 
 #[test]
 fn shifts_and_angle_closers_split() {
-    assert_clean("fn f() { let a: Vec<Vec<u8>> = x; let b = a >> 2; let c = a >>= 1; let d: Vec<u8>= v; }");
-    let root = assert_clean("fn f() { let x = Vec::<Vec<u8>>::new(); let y = <<T as A>::B as C>::D; }");
+    assert_clean(
+        "fn f() { let a: Vec<Vec<u8>> = x; let b = a >> 2; let c = a >>= 1; let d: Vec<u8>= v; }",
+    );
+    let root =
+        assert_clean("fn f() { let x = Vec::<Vec<u8>>::new(); let y = <<T as A>::B as C>::D; }");
     assert_eq!(count(&root, GENERIC_ARG_LIST), 2);
 }
 
@@ -158,8 +190,17 @@ fn patterns_cover_the_grammar() {
     let text = "fn f() { match x { A | B => 1, C::D(a, ..) => 2, E { f: 1, g, ref h, mut i, .. } => 3, [a, .., z] => 4, (a, b) => 5, &mut y => 6, 1..=9 => 7, 'a'..='z' => 8, -1 => 9, ref mut z @ Some(_) => 10, w @ 0.. => 11, ..=5 => 12, \"s\" => 13, m!() => 14, _ => 0 } }";
     let root = assert_clean(text);
     for kind in [
-        OR_PAT, TUPLE_STRUCT_PAT, REST_PAT, RECORD_PAT, SLICE_PAT, TUPLE_PAT, REF_PAT, RANGE_PAT,
-        LITERAL_PAT, IDENT_PAT, WILDCARD_PAT,
+        OR_PAT,
+        TUPLE_STRUCT_PAT,
+        REST_PAT,
+        RECORD_PAT,
+        SLICE_PAT,
+        TUPLE_PAT,
+        REF_PAT,
+        RANGE_PAT,
+        LITERAL_PAT,
+        IDENT_PAT,
+        WILDCARD_PAT,
     ] {
         assert!(count(&root, kind) > 0, "no {kind:?}");
     }
@@ -190,26 +231,25 @@ fn precedence_and_associativity() {
     let outer = &nodes(&root, BIN_EXPR)[0];
     assert_eq!(outer.text().to_string(), "1 + 2 * 3 as u8");
     assert_eq!(count(outer, CAST_EXPR), 1);
-    assert_eq!(
-        nodes(outer, CAST_EXPR)[0].text().to_string(),
-        "3 as u8"
-    );
+    assert_eq!(nodes(outer, CAST_EXPR)[0].text().to_string(), "3 as u8");
     // Assignment groups to the right.
     let root = assert_clean("fn f() { a = b = c }");
     let outer = &nodes(&root, BIN_EXPR)[0];
     assert_eq!(count(outer, BIN_EXPR), 2);
-    assert_eq!(
-        outer.last_child().expect("rhs").text().to_string(),
-        "b = c"
-    );
+    assert_eq!(outer.last_child().expect("rhs").text().to_string(), "b = c");
     // A range is looser than `+`.
     let root = assert_clean("fn f() { 1..a + 1 }");
-    assert_eq!(top_kinds(&nodes(&root, RANGE_EXPR)[0]), vec![LITERAL, BIN_EXPR]);
+    assert_eq!(
+        top_kinds(&nodes(&root, RANGE_EXPR)[0]),
+        vec![LITERAL, BIN_EXPR]
+    );
 }
 
 #[test]
 fn struct_literals_are_not_read_in_conditions() {
-    let root = assert_clean("fn f() { if x == y { 1 } else { 2 } while a < b { } match s { _ => S { a: 1 } } }");
+    let root = assert_clean(
+        "fn f() { if x == y { 1 } else { 2 } while a < b { } match s { _ => S { a: 1 } } }",
+    );
     assert_eq!(count(&root, RECORD_EXPR), 1);
 }
 
@@ -237,7 +277,9 @@ fn statements_blocks_and_macros() {
     assert_eq!(count(&root, LET_ELSE), 1);
     // `prove!` keeps AnTT text as a contract body.
     let proves = nodes(&root, MACRO_CALL);
-    assert!(proves.iter().any(|m| m.children().any(|c| c.kind() == CONTRACT_BODY)));
+    assert!(proves
+        .iter()
+        .any(|m| m.children().any(|c| c.kind() == CONTRACT_BODY)));
 }
 
 #[test]
@@ -252,7 +294,10 @@ fn names_and_paths_have_their_own_kinds() {
         .expect("path a::b::g");
     let path = ast::Path::cast(g.clone()).expect("path");
     assert_eq!(
-        path.segment().and_then(|s| s.name_ref()).expect("seg").text(),
+        path.segment()
+            .and_then(|s| s.name_ref())
+            .expect("seg")
+            .text(),
         "g"
     );
     let q = path.qualifier().expect("qualifier");
@@ -291,9 +336,13 @@ fn garbage_between_items_does_not_hide_later_items() {
 
 #[test]
 fn an_unclosed_brace_ends_at_the_next_item_in_column_zero() {
-    let text = "fn a() {\n    let x = 1;\n\nfn b() { 2 }\nstruct S { x: u8 }\nimpl S { fn g() {} }\n";
+    let text =
+        "fn a() {\n    let x = 1;\n\nfn b() { 2 }\nstruct S { x: u8 }\nimpl S { fn g() {} }\n";
     let (root, errors) = tree(text);
-    assert!(errors.iter().any(|e| e.contains("expected `}`")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("expected `}`")),
+        "{errors:?}"
+    );
     let kinds = top_kinds(&root);
     assert_eq!(kinds, vec![FN, FN, STRUCT, IMPL], "{}", debug_tree(&root));
 }
@@ -314,7 +363,10 @@ fn a_broken_statement_does_not_hide_its_function_or_the_next() {
 fn a_broken_struct_keeps_its_node_and_the_next_item() {
     let text = "struct Point { x u8 }\nfn opaque() -> impl Clone {}\nfn unclosed() {";
     let (root, errors) = tree(text);
-    assert!(errors.iter().any(|e| e.contains("expected `:`")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("expected `:`")),
+        "{errors:?}"
+    );
     assert_eq!(top_kinds(&root), vec![STRUCT, FN, FN]);
 }
 
@@ -327,23 +379,48 @@ fn stray_closers_and_depth() {
 
 #[test]
 fn deep_nesting_degrades_to_an_error_node() {
-    for open in ["(", "[", "{", "- ", "&", "if a { ", "|x| ", "fn f() { ", "<", "(a, ", "match a { b => ", "&mut ", "[1; "] {
-        let text = format!("fn f() {{ let x = {}1; }}\nfn g() {{ }}", open.repeat(20_000));
+    for open in [
+        "(",
+        "[",
+        "{",
+        "- ",
+        "&",
+        "if a { ",
+        "|x| ",
+        "fn f() { ",
+        "<",
+        "(a, ",
+        "match a { b => ",
+        "&mut ",
+        "[1; ",
+    ] {
+        let text = format!(
+            "fn f() {{ let x = {}1; }}\nfn g() {{ }}",
+            open.repeat(20_000)
+        );
         let (root, errors) = tree(&text);
         assert!(!errors.is_empty(), "no error for {open:?}");
         assert!(count(&root, ERROR) > 0, "no error node for {open:?}");
     }
-    for open in ["Vec<", "&", "(", "[", "fn(", "dyn ", "impl ", "*const ", "<"] {
+    for open in [
+        "Vec<", "&", "(", "[", "fn(", "dyn ", "impl ", "*const ", "<",
+    ] {
         let text = format!("type T = {}u8;\nfn g() {{ }}", open.repeat(20_000));
         let (root, errors) = tree(&text);
         assert!(!errors.is_empty(), "no error for type {open:?}");
         assert!(count(&root, ERROR) > 0, "no error node for type {open:?}");
     }
     for open in ["(", "[", "&", "Some(", "A | (", "&mut "] {
-        let text = format!("fn f() {{ let {}x = 1; }}\nfn g() {{ }}", open.repeat(20_000));
+        let text = format!(
+            "fn f() {{ let {}x = 1; }}\nfn g() {{ }}",
+            open.repeat(20_000)
+        );
         let (root, errors) = tree(&text);
         assert!(!errors.is_empty(), "no error for pattern {open:?}");
-        assert!(count(&root, ERROR) > 0, "no error node for pattern {open:?}");
+        assert!(
+            count(&root, ERROR) > 0,
+            "no error node for pattern {open:?}"
+        );
     }
     // Long chains nest one node per link; they are cut off before the tree is deep.
     let chains = [
@@ -357,9 +434,16 @@ fn deep_nesting_degrades_to_an_error_node() {
         ("a", " .. a"),
     ];
     for (head, unit) in chains {
-        let text = format!("fn f() {{ let x = {head}{}; }}\nfn g() {{ }}", unit.repeat(50_000));
+        let text = format!(
+            "fn f() {{ let x = {head}{}; }}\nfn g() {{ }}",
+            unit.repeat(50_000)
+        );
         let (root, errors) = tree(&text);
-        assert!(errors.iter().any(|e| e.contains("nested too deeply")), "{unit:?}: {:?}", &errors[..errors.len().min(3)]);
+        assert!(
+            errors.iter().any(|e| e.contains("nested too deeply")),
+            "{unit:?}: {:?}",
+            &errors[..errors.len().min(3)]
+        );
         assert_eq!(count(&root, FN), 2);
     }
     // Token trees nest without recursion.
@@ -370,7 +454,9 @@ fn deep_nesting_degrades_to_an_error_node() {
 
 #[test]
 fn empty_and_tiny_inputs() {
-    for text in ["", " ", "\n", "fn", "{", "}", "#", "#[", "'", "\"", "/*", "r#\"", "0x", "é"] {
+    for text in [
+        "", " ", "\n", "fn", "{", "}", "#", "#[", "'", "\"", "/*", "r#\"", "0x", "é",
+    ] {
         let (root, _) = tree(text);
         assert_eq!(root.kind(), SOURCE_FILE);
     }
@@ -380,11 +466,24 @@ fn empty_and_tiny_inputs() {
 #[test]
 fn lexer_errors_are_reported_in_the_tree() {
     let (_, errors) = tree("fn f() { $ }");
-    assert!(errors.iter().any(|e| e.contains("no token starts with this character")), "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("no token starts with this character")),
+        "{errors:?}"
+    );
     let (_, errors) = tree("fn f() { \"abc }");
-    assert!(errors.iter().any(|e| e.contains("unterminated string")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("unterminated string")),
+        "{errors:?}"
+    );
     let (_, errors) = tree("fn f() { } /* open");
-    assert!(errors.iter().any(|e| e.contains("unterminated block comment")), "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("unterminated block comment")),
+        "{errors:?}"
+    );
 }
 
 // ---- upstream issue 53 (anthropics/rattle#53): inputs that the spec rejects ----
@@ -398,13 +497,17 @@ fn issue_53_hint_before_a_quoted_pattern() {
     // Issue 53: `#[allow(..)]` before a char literal pattern is rejected. A hint
     // followed by a quoted token is none, since that token could be a prefix.
     for pattern in ["'a'", "\"s\"", "b'a'", "b\"s\"", "c\"s\"", "r#\"s\"#"] {
-        let text = format!("fn f() {{ match c {{ #[allow(unreachable_patterns)] {pattern} => 1, _ => 0 }} }}");
+        let text = format!(
+            "fn f() {{ match c {{ #[allow(unreachable_patterns)] {pattern} => 1, _ => 0 }} }}"
+        );
         let (_, errors) = tree(&text);
         assert!(!errors.is_empty(), "no error for {text}");
     }
     // Issue 53: the same hint before a number is accepted ("rightly accepted").
     for pattern in ["1", "-1", "_", "A::B", "x", "(1, 2)"] {
-        let text = format!("fn f() {{ match n {{ #[allow(unreachable_patterns)] {pattern} => 1, _ => 0 }} }}");
+        let text = format!(
+            "fn f() {{ match n {{ #[allow(unreachable_patterns)] {pattern} => 1, _ => 0 }} }}"
+        );
         assert_clean(&text);
     }
     // Without the hint, the quoted pattern is fine.
@@ -432,7 +535,10 @@ fn issue_53_for_clause_after_impl_trait() {
     // Issue 53: even with a body after the clause, `for` after the bound reads as the
     // start of a `for<..>` bound that lacks its `+`.
     let (_, errors) = tree("fn f() -> impl Copy for \"x86-64-v3\" { 1 } { 1 }");
-    assert!(errors.iter().any(|e| e.contains("expected `+`")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("expected `+`")),
+        "{errors:?}"
+    );
     // Issue 53: the two forms that the report calls rightly accepted.
     assert_clean("fn f() -> impl Copy ensures { 1 } { 1 }");
     assert_clean("fn f() -> u8 for \"x86-64-v3\" { 1 } { 1 }");
@@ -475,7 +581,9 @@ fn typed_accessors() {
     let items: Vec<_> = file.items().collect();
     assert_eq!(items.len(), 10);
 
-    let ast::Item::Module(m) = &items[0] else { panic!("module") };
+    let ast::Item::Module(m) = &items[0] else {
+        panic!("module")
+    };
     assert_eq!(m.name().expect("name").text(), "m");
     let ast::Item::Fn(f) = m.item_list().expect("list").items().next().expect("fn") else {
         panic!("fn")
@@ -486,10 +594,25 @@ fn typed_accessors() {
     assert!(params.self_param().is_some());
     assert_eq!(params.params().count(), 2);
     assert_eq!(
-        params.params().next().and_then(|p| p.ty()).expect("ty").syntax().text().to_string(),
+        params
+            .params()
+            .next()
+            .and_then(|p| p.ty())
+            .expect("ty")
+            .syntax()
+            .text()
+            .to_string(),
         "u8"
     );
-    assert_eq!(f.ret_type().and_then(|r| r.ty()).expect("ret").syntax().text().to_string(), "u8");
+    assert_eq!(
+        f.ret_type()
+            .and_then(|r| r.ty())
+            .expect("ret")
+            .syntax()
+            .text()
+            .to_string(),
+        "u8"
+    );
     assert!(f.where_clause().is_some());
     assert_eq!(f.contract_clauses().count(), 1);
     let body = f.body().expect("body");
@@ -501,33 +624,75 @@ fn typed_accessors() {
     assert_eq!(call.name_ref().expect("name").text(), "h");
     assert_eq!(call.arg_list().expect("args").args().count(), 1);
     let inner = ast::CallExpr::cast(call.receiver().expect("recv").syntax().clone()).expect("call");
-    assert_eq!(inner.callee().expect("callee").syntax().text().to_string(), "g");
+    assert_eq!(
+        inner.callee().expect("callee").syntax().text().to_string(),
+        "g"
+    );
 
-    let ast::Item::Struct(s) = &items[1] else { panic!("struct") };
+    let ast::Item::Struct(s) = &items[1] else {
+        panic!("struct")
+    };
     assert_eq!(s.name().expect("name").text(), "S");
     assert_eq!(s.record_field_list().expect("fields").fields().count(), 2);
-    let ast::Item::Struct(p) = &items[2] else { panic!("struct") };
+    let ast::Item::Struct(p) = &items[2] else {
+        panic!("struct")
+    };
     assert_eq!(p.tuple_field_list().expect("fields").fields().count(), 1);
-    let ast::Item::Enum(e) = &items[3] else { panic!("enum") };
+    let ast::Item::Enum(e) = &items[3] else {
+        panic!("enum")
+    };
     assert_eq!(e.variant_list().expect("variants").variants().count(), 3);
-    let ast::Item::Trait(t) = &items[4] else { panic!("trait") };
+    let ast::Item::Trait(t) = &items[4] else {
+        panic!("trait")
+    };
     assert_eq!(t.assoc_item_list().expect("members").items().count(), 1);
-    let ast::Item::Impl(i) = &items[5] else { panic!("impl") };
-    assert_eq!(i.trait_ty().expect("trait").syntax().text().to_string(), "Tr");
-    assert_eq!(i.self_ty().expect("self").syntax().text().to_string(), "S<u8>");
-    let ast::Item::Impl(inherent) = &items[6] else { panic!("impl") };
+    let ast::Item::Impl(i) = &items[5] else {
+        panic!("impl")
+    };
+    assert_eq!(
+        i.trait_ty().expect("trait").syntax().text().to_string(),
+        "Tr"
+    );
+    assert_eq!(
+        i.self_ty().expect("self").syntax().text().to_string(),
+        "S<u8>"
+    );
+    let ast::Item::Impl(inherent) = &items[6] else {
+        panic!("impl")
+    };
     assert!(inherent.trait_ty().is_none());
-    assert_eq!(inherent.self_ty().expect("self").syntax().text().to_string(), "S<u8>");
-    let ast::Item::Use(u) = &items[7] else { panic!("use") };
+    assert_eq!(
+        inherent
+            .self_ty()
+            .expect("self")
+            .syntax()
+            .text()
+            .to_string(),
+        "S<u8>"
+    );
+    let ast::Item::Use(u) = &items[7] else {
+        panic!("use")
+    };
     let tree = u.use_tree().expect("tree");
     let list: Vec<_> = tree.use_tree_list().expect("list").use_trees().collect();
     assert_eq!(list.len(), 3);
     assert!(list[1].rename().is_some());
     assert!(list[2].is_glob());
-    let ast::Item::MacroRules(r) = &items[8] else { panic!("macro_rules") };
+    let ast::Item::MacroRules(r) = &items[8] else {
+        panic!("macro_rules")
+    };
     assert_eq!(r.name().expect("name").text(), "mm");
-    let ast::Item::MacroCall(c) = &items[9] else { panic!("macro call") };
-    assert_eq!(c.path().and_then(|p| p.segment()).and_then(|s| s.name_ref()).expect("n").text(), "mm");
+    let ast::Item::MacroCall(c) = &items[9] else {
+        panic!("macro call")
+    };
+    assert_eq!(
+        c.path()
+            .and_then(|p| p.segment())
+            .and_then(|s| s.name_ref())
+            .expect("n")
+            .text(),
+        "mm"
+    );
 }
 
 // ---- robustness ----
@@ -547,13 +712,99 @@ impl Rng {
 }
 
 const SOUP: &[&str] = &[
-    "fn", "struct", "enum", "trait", "impl", "mod", "use", "pub", "const", "static", "type",
-    "unsafe", "async", "extern", "ghost", "requires", "ensures", "total_if", "let", "if", "else",
-    "match", "while", "for", "loop", "return", "break", "move", "where", "dyn", "as", "in", "mut",
-    "ref", "self", "Self", "crate", "super", "macro_rules", "!", "x", "y", "Foo", "'a", "'b'",
-    "1", "2.5", "\"s\"", "r#\"r\"#", "b'c'", "(", ")", "[", "]", "{", "}", "<", ">", "<<", ">>",
-    "&", "&&", "|", "||", "::", ":", ";", ",", ".", "..", "..=", "=", "==", "=>", "->", "+", "-",
-    "*", "/", "#", "#[", "@", "?", "$", "é", "//c\n", "/*", "*/", "\n", " ", "  ", "\"", "'",
+    "fn",
+    "struct",
+    "enum",
+    "trait",
+    "impl",
+    "mod",
+    "use",
+    "pub",
+    "const",
+    "static",
+    "type",
+    "unsafe",
+    "async",
+    "extern",
+    "ghost",
+    "requires",
+    "ensures",
+    "total_if",
+    "let",
+    "if",
+    "else",
+    "match",
+    "while",
+    "for",
+    "loop",
+    "return",
+    "break",
+    "move",
+    "where",
+    "dyn",
+    "as",
+    "in",
+    "mut",
+    "ref",
+    "self",
+    "Self",
+    "crate",
+    "super",
+    "macro_rules",
+    "!",
+    "x",
+    "y",
+    "Foo",
+    "'a",
+    "'b'",
+    "1",
+    "2.5",
+    "\"s\"",
+    "r#\"r\"#",
+    "b'c'",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "<",
+    ">",
+    "<<",
+    ">>",
+    "&",
+    "&&",
+    "|",
+    "||",
+    "::",
+    ":",
+    ";",
+    ",",
+    ".",
+    "..",
+    "..=",
+    "=",
+    "==",
+    "=>",
+    "->",
+    "+",
+    "-",
+    "*",
+    "/",
+    "#",
+    "#[",
+    "@",
+    "?",
+    "$",
+    "é",
+    "//c\n",
+    "/*",
+    "*/",
+    "\n",
+    " ",
+    "  ",
+    "\"",
+    "'",
 ];
 
 #[test]
@@ -611,7 +862,6 @@ fn mutated_programs_never_panic_and_are_lossless() {
     }
 }
 
-
 /// Bodies that the compiler's own syntax tests (`compiler/syntax/tests/src/errors.rt`)
 /// reject.
 #[test]
@@ -663,7 +913,11 @@ fn nesting_and_long_chains_together_stay_shallow() {
         format!("{chain})").repeat(80)
     );
     let (root, errors) = tree(&text);
-    assert!(errors.iter().any(|e| e.contains("nested too deeply")), "{:?}", &errors[..errors.len().min(3)]);
+    assert!(
+        errors.iter().any(|e| e.contains("nested too deeply")),
+        "{:?}",
+        &errors[..errors.len().min(3)]
+    );
     assert!(height(&root) <= 1100, "height {}", height(&root));
     assert_eq!(count(&root, FN), 2);
     // Path, call and binary chains at every level.
@@ -684,7 +938,13 @@ fn nesting_and_long_chains_together_stay_shallow() {
 #[test]
 fn modifiers_and_abis_follow_the_spec() {
     assert_clean("pub final const async unsafe fn f() {} unsafe extern \"C\" fn g() {} const unsafe fn h() {}");
-    for text in ["unsafe async fn f() {}", "extern fn f() {}", "extern { }", "type T = extern fn();", "async const fn f() {}"] {
+    for text in [
+        "unsafe async fn f() {}",
+        "extern fn f() {}",
+        "extern { }",
+        "type T = extern fn();",
+        "async const fn f() {}",
+    ] {
         let (_, errors) = tree(text);
         assert!(!errors.is_empty(), "no error for {text}");
     }
@@ -694,7 +954,10 @@ fn modifiers_and_abis_follow_the_spec() {
 #[test]
 fn bound_lists_need_pluses() {
     let (_, errors) = tree("fn f() -> impl Copy for \"x86-64-v3\" { 1 } { 1 }");
-    assert!(errors.iter().any(|e| e.contains("expected `+`")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("expected `+`")),
+        "{errors:?}"
+    );
     let (_, errors) = tree("fn f() -> impl Copy for \"x86-64-v3\" { 1 }");
     assert!(!errors.is_empty());
     assert_clean("fn f() -> impl Copy + for<'a> Fn(&'a u8) { 1 }");
@@ -714,7 +977,9 @@ fn forbidden_characters_are_errors_everywhere() {
     ] {
         let (_, errors) = tree(text);
         assert!(
-            errors.iter().any(|e| e.contains("can't hold this character")),
+            errors
+                .iter()
+                .any(|e| e.contains("can't hold this character")),
             "{text:?}: {errors:?}"
         );
     }
@@ -725,9 +990,15 @@ fn forbidden_characters_are_errors_everywhere() {
 #[test]
 fn text_that_is_no_token_is_an_error_in_a_token_tree_except_for_macros_and_antt() {
     let (_, errors) = tree("fn f() { call!(a ` b); }");
-    assert!(errors.iter().any(|e| e.contains("no token starts")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("no token starts")),
+        "{errors:?}"
+    );
     let (_, errors) = tree("unsafe extern \"C\" { macro_rules! m { ` } }");
-    assert!(errors.iter().any(|e| e.contains("no token starts")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("no token starts")),
+        "{errors:?}"
+    );
     // `$` and `~` are tokens to a macro; AnTT text is not read as tokens.
     assert_clean("macro_rules! m { ($x:expr) => { $x ~ $x }; }");
     assert_clean(
@@ -739,15 +1010,25 @@ fn text_that_is_no_token_is_an_error_in_a_token_tree_except_for_macros_and_antt(
 fn a_body_ends_where_the_brace_scan_says() {
     // An unclosed body is reported at its brace.
     let (_, errors) = tree("fn f() {\nfn g() {}\n");
-    assert!(errors.iter().any(|e| e.contains("never closed")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("never closed")),
+        "{errors:?}"
+    );
     // AnTT text cannot run past its body: its line comment hides the `}` that
     // closes the body for the compiler.
     let (_, errors) = tree("fn f() { prove! { -- }}\n}\nfn g() {}\n");
-    assert!(errors.iter().any(|e| e.contains("never closed")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("never closed")),
+        "{errors:?}"
+    );
     // A body that, read inside, ends before the brace scan's end: the rest is no
     // part of it.
-    let (_, errors) = tree("fn f() { prove! { {- { -} 1 }; }\n\nfn g() {}\nfn h() { prove! { {- } -} 1 }; }\n");
-    assert!(errors.iter().any(|e| e.contains("end of the body")), "{errors:?}");
+    let (_, errors) =
+        tree("fn f() { prove! { {- { -} 1 }; }\n\nfn g() {}\nfn h() { prove! { {- } -} 1 }; }\n");
+    assert!(
+        errors.iter().any(|e| e.contains("end of the body")),
+        "{errors:?}"
+    );
     // Strings and comments hide braces from the scan, as they do for the lexer.
     assert_clean("fn f() { let s = \"}\"; /* } */ // }\n let c = '}'; let r = r#\"}\"#; }\n");
 }
@@ -755,14 +1036,20 @@ fn a_body_ends_where_the_brace_scan_says() {
 #[test]
 fn an_item_in_a_body_needs_its_end() {
     let (_, errors) = tree("fn main() {\n    struct S\n}\n");
-    assert!(errors.iter().any(|e| e.contains("no `;` or braces")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("no `;` or braces")),
+        "{errors:?}"
+    );
     assert_clean("fn main() { struct S; enum E { A } const C: u8 = 1; impl S {} use a::b; }");
 }
 
 #[test]
 fn antt_text_of_several_lines_starts_below_its_brace() {
     let (_, errors) = tree("fn f() ensures { do a\n b };");
-    assert!(errors.iter().any(|e| e.contains("must start below")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("must start below")),
+        "{errors:?}"
+    );
     assert_clean("fn f() ensures {\n  do a\n     b\n} {}");
     assert_clean("fn f() ensures {\r\n  a\r\n} {}");
     assert_clean("fn f() ensures { a b } {}");

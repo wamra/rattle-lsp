@@ -39,7 +39,13 @@ pub struct Diag {
 
 impl Diag {
     pub fn new(range: ByteRange, severity: Severity, message: impl Into<String>) -> Self {
-        Diag { range, severity, code: None, message: message.into(), related: Vec::new() }
+        Diag {
+            range,
+            severity,
+            code: None,
+            message: message.into(),
+            related: Vec::new(),
+        }
     }
 }
 
@@ -211,7 +217,11 @@ pub struct RefusalInfo {
 impl RefusalInfo {
     /// A refusal without places.
     pub fn new(message: impl Into<String>) -> Self {
-        RefusalInfo { message: message.into(), sites: Vec::new(), total: 0 }
+        RefusalInfo {
+            message: message.into(),
+            sites: Vec::new(),
+            total: 0,
+        }
     }
 }
 
@@ -273,11 +283,29 @@ impl RenameRefusal {
         use RenameRefusal::*;
         match self {
             NotSupported => None,
-            NothingToRename(i) | NotAName(i) | UnsupportedTarget(i) | UnsupportedForm(i) | InsideMacroOrContract(i)
-            | UnresolvedName(i) | AmbiguousTarget(i) | OutsideWorkspace(i) | IndexingIncomplete(i) | FilesNotAnalysed(i)
-            | SyntaxErrors(i) | CandidateUses(i) | UnresolvedSameName(i) | TextualMention(i) | IncompleteScope(i)
-            | InvalidName(i) | UnchangedName(i) | Collision(i) | Capture(i) | FileBackedModule(i)
-            | LoneCarriageReturn(i) | TraitMember(i) | VerificationFailed(i) => Some(i),
+            NothingToRename(i)
+            | NotAName(i)
+            | UnsupportedTarget(i)
+            | UnsupportedForm(i)
+            | InsideMacroOrContract(i)
+            | UnresolvedName(i)
+            | AmbiguousTarget(i)
+            | OutsideWorkspace(i)
+            | IndexingIncomplete(i)
+            | FilesNotAnalysed(i)
+            | SyntaxErrors(i)
+            | CandidateUses(i)
+            | UnresolvedSameName(i)
+            | TextualMention(i)
+            | IncompleteScope(i)
+            | InvalidName(i)
+            | UnchangedName(i)
+            | Collision(i)
+            | Capture(i)
+            | FileBackedModule(i)
+            | LoneCarriageReturn(i)
+            | TraitMember(i)
+            | VerificationFailed(i) => Some(i),
         }
     }
 
@@ -328,7 +356,10 @@ pub trait Analysis: Send {
     fn references_ranked(&self, uri: &Uri, offset: u32, include_decl: bool) -> Vec<RefHit> {
         self.references(uri, offset, include_decl)
             .into_iter()
-            .map(|location| RefHit { location, candidate: false })
+            .map(|location| RefHit {
+                location,
+                candidate: false,
+            })
             .collect()
     }
 
@@ -340,6 +371,18 @@ pub trait Analysis: Send {
 
     /// Called once after initialize with the local workspace folders.
     fn set_workspace_roots(&mut self, _roots: &[PathBuf]) {}
+
+    /// Changes whenever a newer view of the workspace has landed in the
+    /// background, so earlier answers may be out of date.
+    fn generation(&self) -> u64 {
+        0
+    }
+
+    /// Whether background work is still running; the server then checks
+    /// [`Analysis::generation`] regularly while it waits for messages.
+    fn busy(&self) -> bool {
+        false
+    }
 
     fn workspace_symbols(&self, _query: &str) -> Vec<WorkspaceSymbol> {
         Vec::new()
@@ -356,7 +399,12 @@ pub trait Analysis: Send {
     fn prepare_rename(&self, _uri: &Uri, _offset: u32) -> Result<PrepareRename, RenameRefusal> {
         Err(RenameRefusal::NotSupported)
     }
-    fn rename(&self, _uri: &Uri, _offset: u32, _new_name: &str) -> Result<RenameEdits, RenameRefusal> {
+    fn rename(
+        &self,
+        _uri: &Uri,
+        _offset: u32,
+        _new_name: &str,
+    ) -> Result<RenameEdits, RenameRefusal> {
         Err(RenameRefusal::NotSupported)
     }
 }
@@ -404,14 +452,40 @@ mod tests {
         assert!(a.prepare_call_hierarchy(&uri, 0).is_empty());
         assert_eq!(a.prepare_rename(&uri, 0), Err(RenameRefusal::NotSupported));
         assert_eq!(a.rename(&uri, 0, "n"), Err(RenameRefusal::NotSupported));
-        assert!(RenameRefusal::Collision(RefusalInfo::new("Rename refused: x.")).message().contains("x"));
-        assert_eq!(RenameRefusal::NotSupported.message(), "Rename refused: rename is not supported.");
+        assert!(
+            RenameRefusal::Collision(RefusalInfo::new("Rename refused: x."))
+                .message()
+                .contains("x")
+        );
+        assert_eq!(
+            RenameRefusal::NotSupported.message(),
+            "Rename refused: rename is not supported."
+        );
     }
 
     #[test]
     fn kinds_round_trip_by_name_and_defaults_are_conservative() {
-        for name in ["module", "struct", "enum", "variant", "trait", "impl", "function", "method", "field", "const", "static", "type_alias", "variable", "parameter", "macro"] {
-            assert_eq!(SymbolKind::from_name(name).map(SymbolKind::name), Some(name));
+        for name in [
+            "module",
+            "struct",
+            "enum",
+            "variant",
+            "trait",
+            "impl",
+            "function",
+            "method",
+            "field",
+            "const",
+            "static",
+            "type_alias",
+            "variable",
+            "parameter",
+            "macro",
+        ] {
+            assert_eq!(
+                SymbolKind::from_name(name).map(SymbolKind::name),
+                Some(name)
+            );
         }
         assert_eq!(SymbolKind::from_name("nope"), None);
         let uri = Uri::from_str("file:///a.rt").unwrap();

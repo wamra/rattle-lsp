@@ -235,7 +235,14 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(R_PAREN);
-                self.complete(m, if count == 1 && !trailing { PAREN_TYPE } else { TUPLE_TYPE });
+                self.complete(
+                    m,
+                    if count == 1 && !trailing {
+                        PAREN_TYPE
+                    } else {
+                        TUPLE_TYPE
+                    },
+                );
             }
             L_BRACK => {
                 let m = self.start();
@@ -348,9 +355,7 @@ impl Parser<'_> {
         match self.cur() {
             LIFETIME | L_PAREN | QUESTION | FOR_KW => true,
             USE_KW => self.nth(1) == LT,
-            _ => {
-                (self.at_name() || self.at(COLON_COLON)) && !self.at_clause() && !self.at_logic()
-            }
+            _ => (self.at_name() || self.at(COLON_COLON)) && !self.at_clause() && !self.at_logic(),
         }
     }
 

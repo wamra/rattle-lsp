@@ -86,7 +86,11 @@ impl LineIndex {
             }
             i += 1;
         }
-        LineIndex { text, line_starts, encoding }
+        LineIndex {
+            text,
+            line_starts,
+            encoding,
+        }
     }
 
     pub fn text(&self) -> &Arc<str> {
@@ -195,13 +199,25 @@ mod tests {
     #[test]
     fn negotiation() {
         assert_eq!(PositionEncoding::negotiate(None), PositionEncoding::Utf16);
-        assert_eq!(PositionEncoding::negotiate(Some(&[])), PositionEncoding::Utf16);
+        assert_eq!(
+            PositionEncoding::negotiate(Some(&[])),
+            PositionEncoding::Utf16
+        );
         let u16_only = [PositionEncodingKind::UTF16];
-        assert_eq!(PositionEncoding::negotiate(Some(&u16_only)), PositionEncoding::Utf16);
+        assert_eq!(
+            PositionEncoding::negotiate(Some(&u16_only)),
+            PositionEncoding::Utf16
+        );
         let utf32 = [PositionEncodingKind::UTF32];
-        assert_eq!(PositionEncoding::negotiate(Some(&utf32)), PositionEncoding::Utf16);
+        assert_eq!(
+            PositionEncoding::negotiate(Some(&utf32)),
+            PositionEncoding::Utf16
+        );
         let both = [PositionEncodingKind::UTF16, PositionEncodingKind::UTF8];
-        assert_eq!(PositionEncoding::negotiate(Some(&both)), PositionEncoding::Utf8);
+        assert_eq!(
+            PositionEncoding::negotiate(Some(&both)),
+            PositionEncoding::Utf8
+        );
         assert_eq!(PositionEncoding::Utf8.kind().as_str(), "utf-8");
         assert_eq!(PositionEncoding::Utf16.kind().as_str(), "utf-16");
     }

@@ -36,7 +36,10 @@ pub struct Documents {
 
 impl Documents {
     pub fn new(encoding: PositionEncoding) -> Self {
-        Documents { docs: HashMap::new(), encoding }
+        Documents {
+            docs: HashMap::new(),
+            encoding,
+        }
     }
 
     pub fn encoding(&self) -> PositionEncoding {
@@ -45,6 +48,11 @@ impl Documents {
 
     pub fn get(&self, uri: &Uri) -> Option<&Document> {
         self.docs.get(uri)
+    }
+
+    /// The URIs of the open documents.
+    pub fn uris(&self) -> Vec<Uri> {
+        self.docs.keys().cloned().collect()
     }
 
     pub fn len(&self) -> usize {
@@ -59,7 +67,11 @@ impl Documents {
     pub fn open(&mut self, uri: Uri, version: i32, text: String) -> &Document {
         let text: Arc<str> = Arc::from(text);
         let index = LineIndex::new(text.clone(), self.encoding);
-        let doc = Document { text, version, index };
+        let doc = Document {
+            text,
+            version,
+            index,
+        };
         self.docs.insert(uri.clone(), doc);
         &self.docs[&uri]
     }
@@ -73,7 +85,10 @@ impl Documents {
         changes: Vec<TextDocumentContentChangeEvent>,
     ) -> Result<&Document, NotOpen> {
         let encoding = self.encoding;
-        let doc = self.docs.get_mut(uri).ok_or_else(|| NotOpen(uri.as_str().to_owned()))?;
+        let doc = self
+            .docs
+            .get_mut(uri)
+            .ok_or_else(|| NotOpen(uri.as_str().to_owned()))?;
         let mut text = doc.text.clone();
         let mut index = doc.index.clone();
         for change in changes {
@@ -82,7 +97,8 @@ impl Documents {
                 Some(range) => {
                     let r = index.byte_range(range);
                     let (start, end) = (r.start as usize, r.end as usize);
-                    let mut s = String::with_capacity(text.len() - (end - start) + change.text.len());
+                    let mut s =
+                        String::with_capacity(text.len() - (end - start) + change.text.len());
                     s.push_str(&text[..start]);
                     s.push_str(&change.text);
                     s.push_str(&text[end..]);
@@ -92,7 +108,11 @@ impl Documents {
             index = LineIndex::new(new_text.clone(), encoding);
             text = new_text;
         }
-        *doc = Document { text, version, index };
+        *doc = Document {
+            text,
+            version,
+            index,
+        };
         Ok(&*doc)
     }
 
@@ -119,7 +139,11 @@ mod tests {
         }
     }
     fn full(text: &str) -> TextDocumentContentChangeEvent {
-        TextDocumentContentChangeEvent { range: None, range_length: None, text: text.to_owned() }
+        TextDocumentContentChangeEvent {
+            range: None,
+            range_length: None,
+            text: text.to_owned(),
+        }
     }
 
     #[test]
@@ -153,11 +177,21 @@ mod tests {
         d.open(u.clone(), 1, "let x = 1;\nlet y = 2;\n".into());
         // Second edit's range refers to the text after the first edit.
         let doc = d
-            .change(&u, 2, vec![ranged(0, 4, 0, 5, "xyz"), ranged(0, 10, 0, 11, "42")])
+            .change(
+                &u,
+                2,
+                vec![ranged(0, 4, 0, 5, "xyz"), ranged(0, 10, 0, 11, "42")],
+            )
             .unwrap();
         assert_eq!(&*doc.text, "let xyz = 42;\nlet y = 2;\n");
         // Insert (empty range) and delete (empty text).
-        let doc = d.change(&u, 3, vec![ranged(1, 0, 1, 0, "// c\n"), ranged(0, 3, 0, 7, "")]).unwrap();
+        let doc = d
+            .change(
+                &u,
+                3,
+                vec![ranged(1, 0, 1, 0, "// c\n"), ranged(0, 3, 0, 7, "")],
+            )
+            .unwrap();
         assert_eq!(&*doc.text, "let = 42;\n// c\nlet y = 2;\n");
     }
 
@@ -207,6 +241,9 @@ mod tests {
     fn change_on_unopened_document_fails() {
         let mut d = Documents::new(PositionEncoding::Utf16);
         let u = uri("file:///nope.rt");
-        assert_eq!(d.change(&u, 1, vec![full("x")]).unwrap_err(), NotOpen(u.as_str().to_owned()));
+        assert_eq!(
+            d.change(&u, 1, vec![full("x")]).unwrap_err(),
+            NotOpen(u.as_str().to_owned())
+        );
     }
 }

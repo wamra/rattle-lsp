@@ -106,7 +106,11 @@ pub struct BuildInput<'a> {
 
 pub(crate) fn ns_of(d: &Def) -> u8 {
     match d.kind {
-        DefKind::Module | DefKind::Enum | DefKind::Trait | DefKind::TypeAlias | DefKind::ExternCrate => ns::TYPES,
+        DefKind::Module
+        | DefKind::Enum
+        | DefKind::Trait
+        | DefKind::TypeAlias
+        | DefKind::ExternCrate => ns::TYPES,
         DefKind::Struct => {
             if d.has(flags::VALUE_CTOR) {
                 ns::TYPES | ns::VALUES
@@ -129,7 +133,12 @@ struct Discover<'a> {
 impl Discover<'_> {
     fn file_state(&self, p: &Path) -> Option<Result<FileId, ()>> {
         if let Some(&id) = self.input.path_to_id.get(p) {
-            if self.input.files.get(id.0 as usize).is_some_and(|f| f.is_some()) {
+            if self
+                .input
+                .files
+                .get(id.0 as usize)
+                .is_some_and(|f| f.is_some())
+            {
                 return Some(Ok(id));
             }
         }
@@ -142,12 +151,20 @@ impl Discover<'_> {
     /// Walks the module tree of a crate from its root file.
     fn walk_crate(&mut self, ci: usize, root: FileId) {
         let root_path = self.input.paths[root.0 as usize].clone();
-        let folder = root_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let folder = root_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         self.t.file_crate[root.0 as usize] = ci as u32;
         let mut stack = vec![(root, folder)];
         while let Some((file, folder)) = stack.pop() {
-            let Some(fi) = self.input.files[file.0 as usize].clone() else { continue };
-            let file_dir = self.input.paths[file.0 as usize].parent().map(Path::to_path_buf).unwrap_or_default();
+            let Some(fi) = self.input.files[file.0 as usize].clone() else {
+                continue;
+            };
+            let file_dir = self.input.paths[file.0 as usize]
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
             for md in &fi.mod_decls {
                 let def = &fi.defs[md.def as usize];
                 let name = fi.slice(def.name).trim_start_matches("r#").to_owned();
@@ -214,7 +231,13 @@ impl Discover<'_> {
 impl Tables {
     pub fn build(input: &BuildInput<'_>) -> Tables {
         let nfiles = input.files.len();
-        let mut d = Discover { input, t: Tables { file_crate: vec![NONE; nfiles], ..Tables::default() } };
+        let mut d = Discover {
+            input,
+            t: Tables {
+                file_crate: vec![NONE; nfiles],
+                ..Tables::default()
+            },
+        };
         // Crates from BUILD files first, in a stable order.
         let mut order: Vec<usize> = (0..input.crates.len()).collect();
         order.sort_by(|&a, &b| input.crates[a].label.cmp(&input.crates[b].label));
@@ -251,7 +274,9 @@ impl Tables {
             .iter()
             .filter_map(|n| infos.iter().position(|c| c.name == *n && !c.standalone))
             .collect();
-        let mut loose: Vec<usize> = (0..nfiles).filter(|&i| input.files[i].is_some() && d.t.file_crate[i] == NONE).collect();
+        let mut loose: Vec<usize> = (0..nfiles)
+            .filter(|&i| input.files[i].is_some() && d.t.file_crate[i] == NONE)
+            .collect();
         loose.sort_by(|&a, &b| input.paths[a].cmp(&input.paths[b]));
         for i in loose {
             if d.t.file_crate[i] != NONE {
@@ -260,7 +285,10 @@ impl Tables {
             let path = &input.paths[i];
             let ci = infos.len();
             infos.push(CrateInfo {
-                name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                name: path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
                 label: path.display().to_string(),
                 pkg_dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
                 standalone: true,
@@ -308,11 +336,18 @@ impl Tables {
     }
 
     pub fn crate_sees(&self, from: usize, to: usize) -> bool {
-        self.closure.get(from).is_some_and(|b| b.get(to / 64).is_some_and(|w| w & (1 << (to % 64)) != 0))
+        self.closure
+            .get(from)
+            .is_some_and(|b| b.get(to / 64).is_some_and(|w| w & (1 << (to % 64)) != 0))
     }
 
     fn add_binding(&mut self, key: ScopeKey, name: &str, b: Binding) {
-        let list = self.names.entry(key).or_default().entry(name.into()).or_default();
+        let list = self
+            .names
+            .entry(key)
+            .or_default()
+            .entry(name.into())
+            .or_default();
         if !list.iter().any(|x| x.def == b.def && x.ns == b.ns) {
             list.push(b);
         }
@@ -335,27 +370,68 @@ impl Tables {
                     continue;
                 }
                 let name = fi.slice(d.name).trim_start_matches("r#");
-                let def = DefId { file: FileId(fid as u32), idx: i as u32 };
+                let def = DefId {
+                    file: FileId(fid as u32),
+                    idx: i as u32,
+                };
                 if d.kind == DefKind::ExternCrate {
                     if let Some(&root) = self.crates[c as usize].dep_roots.get(name) {
-                        self.add_binding((fid as u32, d.scope), name, Binding { def: root, ns: ns::TYPES, vis: d.vis });
+                        self.add_binding(
+                            (fid as u32, d.scope),
+                            name,
+                            Binding {
+                                def: root,
+                                ns: ns::TYPES,
+                                vis: d.vis,
+                            },
+                        );
                     }
                     continue;
                 }
-                self.add_binding((fid as u32, d.scope), name, Binding { def, ns: mask, vis: d.vis });
+                self.add_binding(
+                    (fid as u32, d.scope),
+                    name,
+                    Binding {
+                        def,
+                        ns: mask,
+                        vis: d.vis,
+                    },
+                );
                 if d.kind == DefKind::Macro && d.has(flags::EXPORTED) {
                     if let Some(r) = root_file {
-                        self.add_binding((r.0, 0), name, Binding { def, ns: ns::MACROS, vis: Vis::Public });
+                        self.add_binding(
+                            (r.0, 0),
+                            name,
+                            Binding {
+                                def,
+                                ns: ns::MACROS,
+                                vis: Vis::Public,
+                            },
+                        );
                     }
                 }
             }
         }
     }
 
-    fn module_scope_in(&self, files: &[Option<Arc<FileIndex>>], root: FileId, name: &str, within: Option<ScopeKey>) -> Option<ScopeKey> {
+    fn module_scope_in(
+        &self,
+        files: &[Option<Arc<FileIndex>>],
+        root: FileId,
+        name: &str,
+        within: Option<ScopeKey>,
+    ) -> Option<ScopeKey> {
         let scope = within.unwrap_or((root.0, 0));
-        let b = self.names.get(&scope)?.get(name)?.iter().find(|b| b.ns & ns::TYPES != 0)?;
-        let ctx = Ctx { files, tables: self };
+        let b = self
+            .names
+            .get(&scope)?
+            .get(name)?
+            .iter()
+            .find(|b| b.ns & ns::TYPES != 0)?;
+        let ctx = Ctx {
+            files,
+            tables: self,
+        };
         ctx.module_contents(b.def).ok()
     }
 
@@ -370,7 +446,10 @@ impl Tables {
             }
             for (i, d) in fi.defs.iter().enumerate() {
                 if d.has(flags::PRELUDE) {
-                    marked.entry(c).or_default().push(DefId { file: FileId(fid as u32), idx: i as u32 });
+                    marked.entry(c).or_default().push(DefId {
+                        file: FileId(fid as u32),
+                        idx: i as u32,
+                    });
                 }
             }
         }
@@ -381,7 +460,9 @@ impl Tables {
             if let Some(&std_dep) = deps.iter().find(|&&d| self.crates[d].name == "std") {
                 if let Some(root) = self.crates[std_dep].root_file {
                     if let Some(pre) = self.module_scope_in(input.files, root, "prelude", None) {
-                        if let Some(un) = self.module_scope_in(input.files, root, "unconfined", Some(pre)) {
+                        if let Some(un) =
+                            self.module_scope_in(input.files, root, "unconfined", Some(pre))
+                        {
                             out.push(un);
                         }
                         out.push(pre);
@@ -392,7 +473,10 @@ impl Tables {
             own.push(ci);
             for dep in own {
                 for d in marked.get(&(dep as u32)).into_iter().flatten() {
-                    let ctx = Ctx { files: input.files, tables: self };
+                    let ctx = Ctx {
+                        files: input.files,
+                        tables: self,
+                    };
                     if let Ok(k) = ctx.module_contents(*d) {
                         if !out.contains(&k) {
                             out.push(k);
@@ -420,7 +504,10 @@ impl Tables {
             let mut globs: Vec<(ScopeKey, Glob)> = Vec::new();
             let mut still: Vec<(FileId, u32)> = Vec::new();
             {
-                let ctx = Ctx { files: input.files, tables: self };
+                let ctx = Ctx {
+                    files: input.files,
+                    tables: self,
+                };
                 for &(f, i) in &pending {
                     let Some(fi) = ctx.fi(f) else { continue };
                     let imp = &fi.imports[i as usize];
@@ -440,12 +527,24 @@ impl Tables {
                                 match ctx.def(d).map(|x| x.kind) {
                                     Some(DefKind::Module) => {
                                         if let Ok(k) = ctx.module_contents(d) {
-                                            globs.push((key, Glob { source: GlobSource::Scope(k), vis: imp.vis }));
+                                            globs.push((
+                                                key,
+                                                Glob {
+                                                    source: GlobSource::Scope(k),
+                                                    vis: imp.vis,
+                                                },
+                                            ));
                                             any = true;
                                         }
                                     }
                                     Some(DefKind::Enum) => {
-                                        globs.push((key, Glob { source: GlobSource::Enum(d), vis: imp.vis }));
+                                        globs.push((
+                                            key,
+                                            Glob {
+                                                source: GlobSource::Enum(d),
+                                                vis: imp.vis,
+                                            },
+                                        ));
                                         any = true;
                                     }
                                     _ => {}
@@ -475,7 +574,15 @@ impl Tables {
                                 let Some(def) = ctx.def(d) else { continue };
                                 let m = ns_of(def);
                                 if m != 0 {
-                                    names.push((key, name.clone(), Binding { def: d, ns: m, vis: imp.vis }));
+                                    names.push((
+                                        key,
+                                        name.clone(),
+                                        Binding {
+                                            def: d,
+                                            ns: m,
+                                            vis: imp.vis,
+                                        },
+                                    ));
                                 }
                             }
                         }
@@ -499,16 +606,32 @@ impl Tables {
     }
 
     fn missed_imports(&self, input: &BuildInput<'_>) -> HashMap<FileId, Vec<MissedImport>> {
-        let ctx = Ctx { files: input.files, tables: self };
+        let ctx = Ctx {
+            files: input.files,
+            tables: self,
+        };
         let mut out: HashMap<FileId, Vec<MissedImport>> = HashMap::new();
         for &(f, i) in &self.unresolved_imports {
             let Some(fi) = ctx.fi(f) else { continue };
             let imp = &fi.imports[i as usize];
             let res = ctx.resolve_path(f, imp.path);
-            let mut cause = res.iter().find_map(|r| if let Res::Unresolved(c) = r { Some(*c) } else { None }).unwrap_or(Cause::NotFound);
+            let mut cause = res
+                .iter()
+                .find_map(|r| {
+                    if let Res::Unresolved(c) = r {
+                        Some(*c)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(Cause::NotFound);
             if cause == Cause::NotFound && imp.kind == ImportKind::Glob {
                 // A glob of a module whose file is missing or not analysed.
-                if let Some(c) = res.last().and_then(|l| l.exact_defs().iter().find_map(|&d| ctx.module_contents(d).err())) {
+                if let Some(c) = res.last().and_then(|l| {
+                    l.exact_defs()
+                        .iter()
+                        .find_map(|&d| ctx.module_contents(d).err())
+                }) {
                     cause = c;
                 }
             }
@@ -520,15 +643,25 @@ impl Tables {
                     let span = match imp.alias {
                         Some(a) => a,
                         None => {
-                            let k = if imp.kind == ImportKind::SelfImport { path.segs.len().saturating_sub(2) } else { path.segs.len().saturating_sub(1) };
-                            let Some(&seg) = path.segs.get(k) else { continue };
+                            let k = if imp.kind == ImportKind::SelfImport {
+                                path.segs.len().saturating_sub(2)
+                            } else {
+                                path.segs.len().saturating_sub(1)
+                            };
+                            let Some(&seg) = path.segs.get(k) else {
+                                continue;
+                            };
                             fi.refs[seg as usize].span
                         }
                     };
                     Some(Box::<str>::from(fi.slice(span).trim_start_matches("r#")))
                 }
             };
-            out.entry(f).or_default().push(MissedImport { scope: imp.scope, name, cause });
+            out.entry(f).or_default().push(MissedImport {
+                scope: imp.scope,
+                name,
+                cause,
+            });
         }
         out
     }
@@ -537,7 +670,10 @@ impl Tables {
         let mut self_of: Vec<(DefId, Vec<DefId>)> = Vec::new();
         let mut type_impls: HashMap<DefId, Vec<ImplRef>> = HashMap::new();
         {
-            let ctx = Ctx { files: input.files, tables: self };
+            let ctx = Ctx {
+                files: input.files,
+                tables: self,
+            };
             for (fid, f) in input.files.iter().enumerate() {
                 let Some(fi) = f else { continue };
                 if self.file_crate[fid] == NONE {
@@ -551,13 +687,30 @@ impl Tables {
                             return Vec::new();
                         }
                         let res = ctx.resolve_path(file, p);
-                        let Some(last) = res.last() else { return Vec::new() };
-                        last.exact_defs().iter().copied().filter(|d| ctx.def(*d).is_some_and(|x| kinds.contains(&x.kind))).collect()
+                        let Some(last) = res.last() else {
+                            return Vec::new();
+                        };
+                        last.exact_defs()
+                            .iter()
+                            .copied()
+                            .filter(|d| ctx.def(*d).is_some_and(|x| kinds.contains(&x.kind)))
+                            .collect()
                     };
-                    let targets = pick(im.self_path, &[DefKind::Struct, DefKind::Enum, DefKind::TypeAlias, DefKind::Trait]);
+                    let targets = pick(
+                        im.self_path,
+                        &[
+                            DefKind::Struct,
+                            DefKind::Enum,
+                            DefKind::TypeAlias,
+                            DefKind::Trait,
+                        ],
+                    );
                     let traits = pick(im.trait_path, &[DefKind::Trait]);
                     for &t in &targets {
-                        type_impls.entry(t).or_default().push(ImplRef { impl_def: me, traits: traits.clone() });
+                        type_impls.entry(t).or_default().push(ImplRef {
+                            impl_def: me,
+                            traits: traits.clone(),
+                        });
                     }
                     self_of.push((me, targets));
                 }
@@ -573,14 +726,20 @@ impl Tables {
                 }
                 let parent_kind = fi.defs.get(d.parent as usize).map(|p| p.kind);
                 let name: Box<str> = fi.slice(d.name).into();
-                let id = DefId { file: FileId(fid as u32), idx: i as u32 };
+                let id = DefId {
+                    file: FileId(fid as u32),
+                    idx: i as u32,
+                };
                 match (d.kind, parent_kind) {
                     (DefKind::Fn, Some(DefKind::Impl | DefKind::Trait)) => {
                         self.method_names.insert(name.clone());
                         self.member_names.insert(name.clone());
                         self.members_by_name.entry(name).or_default().push(id);
                     }
-                    (DefKind::Const | DefKind::TypeAlias | DefKind::Static, Some(DefKind::Impl | DefKind::Trait)) => {
+                    (
+                        DefKind::Const | DefKind::TypeAlias | DefKind::Static,
+                        Some(DefKind::Impl | DefKind::Trait),
+                    ) => {
                         self.member_names.insert(name.clone());
                         self.members_by_name.entry(name).or_default().push(id);
                     }
@@ -608,12 +767,26 @@ pub struct FileRes {
 }
 
 pub fn resolve_file(ctx: &Ctx<'_>, file: FileId) -> FileRes {
-    let Some(fi) = ctx.fi(file) else { return FileRes::default() };
-    let mut out = FileRes { res: vec![Res::Skipped; fi.refs.len()], ..FileRes::default() };
-    if ctx.tables.file_crate.get(file.0 as usize).copied().unwrap_or(NONE) == NONE {
+    let Some(fi) = ctx.fi(file) else {
+        return FileRes::default();
+    };
+    let mut out = FileRes {
+        res: vec![Res::Skipped; fi.refs.len()],
+        ..FileRes::default()
+    };
+    if ctx
+        .tables
+        .file_crate
+        .get(file.0 as usize)
+        .copied()
+        .unwrap_or(NONE)
+        == NONE
+    {
         return out;
     }
-    let paths: Vec<Vec<Res>> = (0..fi.paths.len() as u32).map(|p| ctx.resolve_path(file, p)).collect();
+    let paths: Vec<Vec<Res>> = (0..fi.paths.len() as u32)
+        .map(|p| ctx.resolve_path(file, p))
+        .collect();
     for (i, r) in fi.refs.iter().enumerate() {
         let res = match r.kind {
             RefKind::Path => {
@@ -624,7 +797,11 @@ pub fn resolve_file(ctx: &Ctx<'_>, file: FileId) -> FileRes {
                         Res::Skipped
                     }
                 } else {
-                    paths.get(r.path as usize).and_then(|v| v.get(r.seg as usize)).cloned().unwrap_or(Res::Skipped)
+                    paths
+                        .get(r.path as usize)
+                        .and_then(|v| v.get(r.seg as usize))
+                        .cloned()
+                        .unwrap_or(Res::Skipped)
                 }
             }
             _ => ctx.resolve_member_ref(file, fi, r, &paths),
@@ -635,13 +812,19 @@ pub fn resolve_file(ctx: &Ctx<'_>, file: FileId) -> FileRes {
                     out.by_target.entry(d).or_default().push(i as u32);
                 }
             }
-            Res::Candidate { narrowed: Some(list), .. } => {
+            Res::Candidate {
+                narrowed: Some(list),
+                ..
+            } => {
                 for &d in list.iter() {
                     out.by_cand_target.entry(d).or_default().push(i as u32);
                 }
             }
             Res::Candidate { narrowed: None, .. } => {
-                out.by_cand_name.entry(fi.slice(r.span).into()).or_default().push(i as u32);
+                out.by_cand_name
+                    .entry(fi.slice(r.span).into())
+                    .or_default()
+                    .push(i as u32);
             }
             _ => {}
         }

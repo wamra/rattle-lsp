@@ -18,14 +18,18 @@ pub mod resolve;
 pub mod snapshot;
 pub mod stats;
 pub mod tables;
+pub mod words;
 
-pub use features::{CallEdgeData, CallItemData, DiagData, HoverData, Loc, RefLoc, SymKind, SymbolNode, Targets, WsSymbol};
-pub use ide::Ide;
+pub use features::{
+    CallEdgeData, CallItemData, DiagData, HoverData, Loc, RefLoc, SymKind, SymbolNode, Targets,
+    WsSymbol,
+};
+pub use ide::{BuildHook, Ide};
 pub use layout::{Config, NotAnalysed, NotAnalysedReason};
 pub use model::{DefId, FileId, Span};
 pub use rename::{
-    apply_edits, rename_blockers, Blocker, BlockerKind, FileEdits, MentionPlace, Refusal, RefusalKind, RenamePlan,
-    RenamePolicy, RenameTarget, Site, TextEditData, EXAMPLE_CAP,
+    apply_edits, rename_blockers, Blocker, BlockerKind, FileEdits, MentionPlace, Refusal,
+    RefusalKind, RenamePlan, RenameTarget, Site, TextEditData, EXAMPLE_CAP,
 };
 pub use resolve::{CandKind, Cause, Confidence, Res};
 pub use snapshot::Snapshot;

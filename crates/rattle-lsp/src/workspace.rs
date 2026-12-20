@@ -54,13 +54,19 @@ mod tests {
         Uri::from_str(s).unwrap()
     }
     fn folder(s: &str) -> Folder {
-        Folder { uri: u(s), name: "n".into() }
+        Folder {
+            uri: u(s),
+            name: "n".into(),
+        }
     }
 
     #[cfg(unix)]
     #[test]
     fn folders_win_over_root_uri() {
-        let w = Workspace::new(Some(u("file:///root")), vec![folder("file:///a%20b"), folder("file:///c")]);
+        let w = Workspace::new(
+            Some(u("file:///root")),
+            vec![folder("file:///a%20b"), folder("file:///c")],
+        );
         assert_eq!(w.roots(), vec![PathBuf::from("/a b"), PathBuf::from("/c")]);
     }
 
@@ -69,7 +75,14 @@ mod tests {
     fn root_uri_fallback_and_filtering() {
         let w = Workspace::new(Some(u("file:///root")), vec![]);
         assert_eq!(w.roots(), vec![PathBuf::from("/root")]);
-        let w = Workspace::new(None, vec![folder("vscode-vfs://x/y"), folder("file:///d"), folder("file:///d")]);
+        let w = Workspace::new(
+            None,
+            vec![
+                folder("vscode-vfs://x/y"),
+                folder("file:///d"),
+                folder("file:///d"),
+            ],
+        );
         assert_eq!(w.roots(), vec![PathBuf::from("/d")]);
         assert!(Workspace::default().roots().is_empty());
     }

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rattle_ide::resolve::Res;
-use rattle_ide::{apply_edits, Config, Confidence, FileId, Ide, Refusal, RefusalKind, RenamePlan, Snapshot};
+use rattle_ide::{
+    apply_edits, Confidence, Config, FileId, Ide, Refusal, RefusalKind, RenamePlan, Snapshot,
+};
 
 struct Ws {
     root: PathBuf,
@@ -16,7 +18,8 @@ struct Ws {
 
 impl Ws {
     fn new(name: &str) -> Ws {
-        let root = std::env::temp_dir().join(format!("rattle-ide-rename-{}-{}", name, std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("rattle-ide-rename-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let w = Ws { root };
@@ -29,7 +32,10 @@ impl Ws {
         let w = Ws::new(name);
         w.file("lib/base/BUILD.bazel", "rattle_library(name = \"base\")\n");
         w.file("lib/base/src/lib.rt", base_lib);
-        w.file("app/BUILD.bazel", "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n");
+        w.file(
+            "app/BUILD.bazel",
+            "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n",
+        );
         w.file("app/src/main.rt", app_main);
         w
     }
@@ -55,7 +61,7 @@ impl Ws {
 
     fn ide_with(&self, cfg: Config) -> Ide {
         let ide = Ide::new(cfg);
-        ide.scan_blocking(&[self.root.clone()]);
+        ide.scan_blocking(std::slice::from_ref(&self.root));
         ide
     }
 }
@@ -68,12 +74,24 @@ impl Drop for Ws {
 
 /// The offset of the `n`th (from 0) occurrence of `needle` in a file's text.
 fn at(w: &Ws, rel: &str, needle: &str, n: usize) -> u32 {
-    w.text(rel).match_indices(needle).nth(n).unwrap_or_else(|| panic!("{needle:?} #{n} not in {rel}")).0 as u32
+    w.text(rel)
+        .match_indices(needle)
+        .nth(n)
+        .unwrap_or_else(|| panic!("{needle:?} #{n} not in {rel}"))
+        .0 as u32
 }
 
-fn plan(w: &Ws, ide: &Ide, rel: &str, needle: &str, n: usize, new: &str) -> Result<RenamePlan, Refusal> {
+fn plan(
+    w: &Ws,
+    ide: &Ide,
+    rel: &str,
+    needle: &str,
+    n: usize,
+    new: &str,
+) -> Result<RenamePlan, Refusal> {
     let off = at(w, rel, needle, n);
-    ide.snapshot().plan_rename(&w.path(rel), off, new, ide.config())
+    ide.snapshot()
+        .plan_rename(&w.path(rel), off, new, ide.config())
 }
 
 fn refused(w: &Ws, ide: &Ide, rel: &str, needle: &str, n: usize, new: &str) -> Refusal {
@@ -98,9 +116,17 @@ struct Shape {
 }
 
 fn shape(snap: &Snapshot) -> Shape {
-    let mut s = Shape { errors: 0, exact: 0, candidate: 0, unresolved: 0, res: BTreeMap::new() };
+    let mut s = Shape {
+        errors: 0,
+        exact: 0,
+        candidate: 0,
+        unresolved: 0,
+        res: BTreeMap::new(),
+    };
     for (i, f) in snap.files.iter().enumerate() {
-        let (Some(f), Some(fr)) = (f, snap.file_res(FileId(i as u32))) else { continue };
+        let (Some(f), Some(fr)) = (f, snap.file_res(FileId(i as u32))) else {
+            continue;
+        };
         s.errors += f.errors.len();
         for r in &fr.res {
             match r.confidence() {
@@ -139,10 +165,19 @@ fn apply_and_check(w: &Ws, before: &Snapshot, plan: &RenamePlan) -> Arc<Snapshot
     // (a)
     assert_eq!(now.errors, 0, "syntax errors after the rename");
     // (c)
-    assert_eq!((now.exact, now.candidate, now.unresolved), (was.exact, was.candidate, was.unresolved));
+    assert_eq!(
+        (now.exact, now.candidate, now.unresolved),
+        (was.exact, was.candidate, was.unresolved)
+    );
     // (b)
-    let new_def = rattle_ide::DefId { file: after.id_of(&def_path).unwrap(), idx: plan.def.idx };
-    assert_eq!(after.file(new_def.file).unwrap().def_name(new_def.idx), plan.new_name);
+    let new_def = rattle_ide::DefId {
+        file: after.id_of(&def_path).unwrap(),
+        idx: plan.def.idx,
+    };
+    assert_eq!(
+        after.file(new_def.file).unwrap().def_name(new_def.idx),
+        plan.new_name
+    );
     let mut checked = 0;
     for (path, list) in &was.res {
         for (ri, r) in list.iter().enumerate() {
@@ -206,10 +241,15 @@ fn closure_params_labels_and_generic_params() {
     assert_eq!(edit_count(&p), 2);
     // A label may be given without the quote.
     let w3 = Ws::new("misc3");
-    w3.file("src/lib.rt", "pub fn g<T>(a: T) -> T {\n    let v: T = a;\n    v\n}\n");
+    w3.file(
+        "src/lib.rt",
+        "pub fn g<T>(a: T) -> T {\n    let v: T = a;\n    v\n}\n",
+    );
     let p = rename_ok(&w3, "src/lib.rt", "T>", 0, "Item");
     assert_eq!(edit_count(&p), 4);
-    assert!(w3.text("src/lib.rt").contains("fn g<Item>(a: Item) -> Item"));
+    assert!(w3
+        .text("src/lib.rt")
+        .contains("fn g<Item>(a: Item) -> Item"));
 }
 
 #[test]
@@ -232,7 +272,11 @@ fn item_across_two_crates_with_use_and_reexport() {
 
 #[test]
 fn rename_from_a_use_site_reaches_the_definition() {
-    let w = Ws::two_crates("usesite", "pub struct Point;\npub fn make() -> Point {\n    Point\n}\n", "use base::{make, Point};\n\nfn main() {\n    let p: Point = make();\n}\n");
+    let w = Ws::two_crates(
+        "usesite",
+        "pub struct Point;\npub fn make() -> Point {\n    Point\n}\n",
+        "use base::{make, Point};\n\nfn main() {\n    let p: Point = make();\n}\n",
+    );
     let p = rename_ok(&w, "app/src/main.rt", "Point", 1, "Pt");
     assert!(edit_count(&p) >= 5);
     assert!(w.text("lib/base/src/lib.rt").contains("pub struct Pt;"));
@@ -291,7 +335,10 @@ fn local_bound_by_a_shorthand_expands_the_field() {
     assert!(main.contains("nx + y"), "{main}");
     rename_ok(&w, "app/src/main.rt", "x += y", 0, "total");
     let main = w.text("app/src/main.rt");
-    assert!(main.contains("let Point { x: mut total, y } = p;"), "{main}");
+    assert!(
+        main.contains("let Point { x: mut total, y } = p;"),
+        "{main}"
+    );
     assert!(main.contains("total += y;"), "{main}");
 }
 
@@ -299,7 +346,9 @@ fn local_bound_by_a_shorthand_expands_the_field() {
 fn a_module_declared_inline_is_renamed() {
     let w = Ws::two_crates("mod", "pub mod shapes {\n    pub fn area() -> u32 {\n        1\n    }\n}\n", "use base::shapes;\nuse base::shapes::area;\n\nfn main() -> u32 {\n    shapes::area() + area()\n}\n");
     rename_ok(&w, "lib/base/src/lib.rt", "shapes", 0, "figures");
-    assert!(w.text("app/src/main.rt").contains("figures::area() + area()"));
+    assert!(w
+        .text("app/src/main.rt")
+        .contains("figures::area() + area()"));
 }
 
 #[test]
@@ -309,8 +358,18 @@ fn consts_statics_aliases_traits_and_assoc_fns() {
         "pub const LIMIT: u32 = 3;\npub static NAME: u32 = 4;\npub type Id = u32;\npub trait Shape {}\npub struct S;\nimpl S {\n    pub fn make() -> S {\n        S\n    }\n}\n",
         "use base::{Id, Shape, S, LIMIT, NAME};\n\nfn f<T: Shape>(a: Id) -> u32 {\n    let s = S::make();\n    LIMIT + NAME + a\n}\n",
     );
-    for (needle, new) in [("LIMIT", "CAP"), ("NAME", "TITLE"), ("Id", "Ident"), ("Shape", "Form"), ("make", "build")] {
-        let w2 = Ws::two_crates("kinds-x", &w.text("lib/base/src/lib.rt"), &w.text("app/src/main.rt"));
+    for (needle, new) in [
+        ("LIMIT", "CAP"),
+        ("NAME", "TITLE"),
+        ("Id", "Ident"),
+        ("Shape", "Form"),
+        ("make", "build"),
+    ] {
+        let w2 = Ws::two_crates(
+            "kinds-x",
+            &w.text("lib/base/src/lib.rt"),
+            &w.text("app/src/main.rt"),
+        );
         rename_ok(&w2, "lib/base/src/lib.rt", needle, 0, new);
     }
 }
@@ -324,11 +383,24 @@ const APP: &str = "use base::double;\n\nfn main() -> u32 {\n    double(2)\n}\n";
 fn nothing_to_rename_and_not_a_name() {
     let w = Ws::two_crates("names", BASE, APP);
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "+ x", 0, "y"), RefusalKind::NothingToRename);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "fn double", 0, "y"), RefusalKind::NotAName);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "u32", 0, "y"), RefusalKind::UnresolvedName);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "+ x", 0, "y"),
+        RefusalKind::NothingToRename
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "fn double", 0, "y"),
+        RefusalKind::NotAName
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "u32", 0, "y"),
+        RefusalKind::UnresolvedName
+    );
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "fn double", 0, "y");
-    assert!(r.message().starts_with("Rename refused: `fn` is a keyword"), "{}", r.message());
+    assert!(
+        r.message().starts_with("Rename refused: `fn` is a keyword"),
+        "{}",
+        r.message()
+    );
     // An unknown file.
     let snap = ide.snapshot();
     let r = snap.rename_target(&w.path("nope.rt"), 0).unwrap_err();
@@ -340,13 +412,25 @@ fn nothing_to_rename_and_not_a_name() {
         "use base::S as T;\nfn main(s: T) -> u32 {\n    s.m();\n    1\n}\n",
     );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "app/src/main.rt", "base", 0, "other"), RefusalKind::UnsupportedTarget);
-    assert_eq!(kind_of(&w, &ide, "app/src/main.rt", "T;", 0, "U"), RefusalKind::NotAName);
+    assert_eq!(
+        kind_of(&w, &ide, "app/src/main.rt", "base", 0, "other"),
+        RefusalKind::UnsupportedTarget
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "app/src/main.rt", "T;", 0, "U"),
+        RefusalKind::NotAName
+    );
     let r = refused(&w, &ide, "app/src/main.rt", "T)", 0, "U");
     assert_eq!(r.kind, RefusalKind::NotAName);
     assert!(r.cause.contains("another name"), "{}", r.cause);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "&self", 0, "x"), RefusalKind::NothingToRename);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "self", 0, "x"), RefusalKind::NotAName);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "&self", 0, "x"),
+        RefusalKind::NothingToRename
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "self", 0, "x"),
+        RefusalKind::NotAName
+    );
 }
 
 #[test]
@@ -357,13 +441,23 @@ fn names_inside_macros_and_contracts_cannot_be_renamed() {
         APP,
     );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "x > 0", 0, "y"), RefusalKind::InsideMacroOrContract);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "x)", 0, "y"), RefusalKind::InsideMacroOrContract);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "x > 0", 0, "y"),
+        RefusalKind::InsideMacroOrContract
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "x)", 0, "y"),
+        RefusalKind::InsideMacroOrContract
+    );
     // Renaming the parameter itself is refused because the contract and the macro mention it.
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "x: u32", 0, "y");
     assert_eq!(r.kind, RefusalKind::TextualMention);
     assert_eq!(r.total, 2);
-    assert!(r.message().contains("lib/base/src/lib.rt:2"), "{}", r.message());
+    assert!(
+        r.message().contains("lib/base/src/lib.rt:2"),
+        "{}",
+        r.message()
+    );
 }
 
 #[test]
@@ -374,7 +468,10 @@ fn ambiguous_shorthand_and_unresolved_names() {
         "use base::Point;\n\nfn make(x: u32) -> Point {\n    Point { x }\n}\n\nfn other() -> u32 {\n    missing()\n}\n",
     );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "app/src/main.rt", "x }", 0, "y"), RefusalKind::AmbiguousTarget);
+    assert_eq!(
+        kind_of(&w, &ide, "app/src/main.rt", "x }", 0, "y"),
+        RefusalKind::AmbiguousTarget
+    );
     let r = refused(&w, &ide, "app/src/main.rt", "missing", 0, "found");
     assert_eq!(r.kind, RefusalKind::UnresolvedName);
 }
@@ -383,8 +480,16 @@ fn ambiguous_shorthand_and_unresolved_names() {
 fn outside_the_workspace_and_indexing_incomplete() {
     let w = Ws::two_crates("outside", BASE, APP);
     let ide = w.ide();
-    let other = std::env::temp_dir().join(format!("rattle-ide-rename-outside-{}.rt", std::process::id()));
-    ide.set_file(&other, Some(Arc::from("fn solo(a: u32) -> u32 {\n    a\n}\nfn user() -> u32 {\n    solo(1)\n}\n")));
+    let other = std::env::temp_dir().join(format!(
+        "rattle-ide-rename-outside-{}.rt",
+        std::process::id()
+    ));
+    ide.set_file(
+        &other,
+        Some(Arc::from(
+            "fn solo(a: u32) -> u32 {\n    a\n}\nfn user() -> u32 {\n    solo(1)\n}\n",
+        )),
+    );
     let snap = ide.snapshot();
     let r = snap.plan_rename(&other, 3, "g", ide.config()).unwrap_err();
     assert_eq!(r.kind, RefusalKind::OutsideWorkspace);
@@ -405,37 +510,154 @@ fn outside_the_workspace_and_indexing_incomplete() {
         ide.config(),
     );
     let off = at(&w, "lib/base/src/lib.rt", "double", 0);
-    let r = partial.plan_rename(&w.path("lib/base/src/lib.rt"), off, "dbl", ide.config()).unwrap_err();
+    let r = partial
+        .plan_rename(&w.path("lib/base/src/lib.rt"), off, "dbl", ide.config())
+        .unwrap_err();
     assert_eq!(r.kind, RefusalKind::IndexingIncomplete);
     // A local needs no complete index.
     let off = at(&w, "lib/base/src/lib.rt", "x: u32", 0);
-    assert!(partial.plan_rename(&w.path("lib/base/src/lib.rt"), off, "n", ide.config()).is_ok());
+    assert!(partial
+        .plan_rename(&w.path("lib/base/src/lib.rt"), off, "n", ide.config())
+        .is_ok());
     let _ = fs::remove_file(other);
 }
 
 #[test]
-fn files_that_are_not_analysed_or_have_errors_block_items_not_locals() {
+fn files_that_are_not_analysed_or_have_errors_block_items_only_when_they_mention_a_name() {
     let w = Ws::two_crates("skipped", BASE, APP);
-    w.file("lib/base/src/big.rt", &format!("fn filler() {{}}\n// {}\n", "x".repeat(4000)));
-    let ide = w.ide_with(Config { max_file_bytes: 1000, ..Config::default() });
+    w.file(
+        "lib/base/src/big.rt",
+        &format!("fn filler() {{}}\n// {}\n", "x".repeat(4000)),
+    );
+    let ide = w.ide_with(Config {
+        max_file_bytes: 1000,
+        ..Config::default()
+    });
+    assert_eq!(ide.not_analysed().len(), 1);
+    // The over-cap file is scanned: it mentions neither name, so it does not block.
+    assert!(plan(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl").is_ok());
+    // It mentions the old name.
+    w.file(
+        "lib/base/src/big.rt",
+        &format!("fn filler() {{}}\n// double {}\n", "x".repeat(4000)),
+    );
+    let ide = w.ide_with(Config {
+        max_file_bytes: 1000,
+        ..Config::default()
+    });
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
     assert_eq!(r.kind, RefusalKind::FilesNotAnalysed);
-    assert!(r.message().contains("lib/base/src/big.rt"), "{}", r.message());
+    assert!(
+        r.message().contains("lib/base/src/big.rt"),
+        "{}",
+        r.message()
+    );
+    // A longer word that merely contains the name does not count.
+    w.file(
+        "lib/base/src/big.rt",
+        &format!(
+            "fn filler() {{}}\n// doubled double_it {}\n",
+            "x".repeat(4000)
+        ),
+    );
+    let ide = w.ide_with(Config {
+        max_file_bytes: 1000,
+        ..Config::default()
+    });
+    assert!(plan(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl").is_ok());
+    // It mentions the new name.
+    w.file(
+        "lib/base/src/big.rt",
+        &format!("fn filler() {{}}\n// dbl {}\n", "x".repeat(4000)),
+    );
+    let ide = w.ide_with(Config {
+        max_file_bytes: 1000,
+        ..Config::default()
+    });
+    let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
+    assert_eq!(r.kind, RefusalKind::FilesNotAnalysed);
+    assert!(
+        r.message().contains("new name `dbl`") && r.message().contains("lib/base/src/big.rt"),
+        "{}",
+        r.message()
+    );
+    // A file that cannot be scanned blocks.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        w.file(
+            "lib/base/src/big.rt",
+            &format!("fn filler() {{}}\n// {}\n", "x".repeat(4000)),
+        );
+        let p = w.path("lib/base/src/big.rt");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = fs::read(&p).is_err();
+        let ide = w.ide_with(Config {
+            max_file_bytes: 1000,
+            ..Config::default()
+        });
+        let blocked = plan(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl").is_err();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        // Running as root reads anything; then there is nothing to check.
+        assert!(!unreadable || blocked, "an unreadable file did not block");
+    }
     // The local is only about its own function.
+    w.file(
+        "lib/base/src/big.rt",
+        &format!("fn filler() {{}}\n// double {}\n", "x".repeat(4000)),
+    );
+    let ide = w.ide_with(Config {
+        max_file_bytes: 1000,
+        ..Config::default()
+    });
     assert!(plan(&w, &ide, "lib/base/src/lib.rt", "x: u32", 0, "n").is_ok());
+
+    // A `.rs` file with syntax errors is not analysed; the text of a skipped file that is open is scanned too.
+    let w = Ws::two_crates("rs-errors", BASE, APP);
+    w.file("lib/base/src/other.rs", "fn broken( {\n");
+    let ide = w.ide();
+    assert_eq!(ide.not_analysed().len(), 1);
+    assert!(plan(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl").is_ok());
+    ide.set_file(
+        &w.path("lib/base/src/other.rs"),
+        Some(Arc::from("fn broken( { double(1)\n")),
+    );
+    let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
+    assert_eq!(r.kind, RefusalKind::FilesNotAnalysed);
+    assert!(
+        r.message().contains("lib/base/src/other.rs"),
+        "{}",
+        r.message()
+    );
 
     let w = Ws::two_crates("errors", BASE, APP);
     w.file("app/src/main.rt", &format!("mod extra;\n{APP}"));
     w.file("app/src/extra.rt", "fn broken( {\n");
     let ide = w.ide();
+    // The broken file mentions neither name.
+    assert!(plan(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl").is_ok());
+    w.file("app/src/extra.rt", "fn broken( { double\n");
+    let ide = w.ide();
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
     assert_eq!(r.kind, RefusalKind::SyntaxErrors);
+    assert!(r.message().contains("app/src/extra.rt"), "{}", r.message());
+    w.file("app/src/extra.rt", "fn broken( { dbl\n");
+    let ide = w.ide();
+    let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
+    assert_eq!(r.kind, RefusalKind::SyntaxErrors);
+    assert!(r.message().contains("new name `dbl`"), "{}", r.message());
     assert!(plan(&w, &ide, "lib/base/src/lib.rt", "x: u32", 0, "n").is_ok());
     // A syntax error inside the function blocks the local.
     let w = Ws::new("errors2");
-    w.file("src/lib.rt", "pub fn f(a: u32) -> u32 {\n    let b = (a;\n    b\n}\n");
+    w.file(
+        "src/lib.rt",
+        "pub fn f(a: u32) -> u32 {\n    let b = (a;\n    b\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "a: u32", 0, "c"), RefusalKind::SyntaxErrors);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "a: u32", 0, "c"),
+        RefusalKind::SyntaxErrors
+    );
 }
 
 #[test]
@@ -449,11 +671,21 @@ fn uses_matched_by_name_block_methods_and_fields() {
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "get", 0, "fetch");
     assert_eq!(r.kind, RefusalKind::CandidateUses);
     assert!(r.message().contains("app/src/main.rt:4"), "{}", r.message());
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "n:", 0, "count"), RefusalKind::CandidateUses);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "n:", 0, "count"),
+        RefusalKind::CandidateUses
+    );
     // The cursor on the use itself says the same.
-    assert_eq!(kind_of(&w, &ide, "app/src/main.rt", "get", 0, "fetch"), RefusalKind::CandidateUses);
+    assert_eq!(
+        kind_of(&w, &ide, "app/src/main.rt", "get", 0, "fetch"),
+        RefusalKind::CandidateUses
+    );
     // Without any use of the name by type, a method can go.
-    let w = Ws::two_crates("cand2", "pub struct S;\nimpl S {\n    pub fn get(&self) -> u32 {\n        1\n    }\n}\n", "fn main() {}\n");
+    let w = Ws::two_crates(
+        "cand2",
+        "pub struct S;\nimpl S {\n    pub fn get(&self) -> u32 {\n        1\n    }\n}\n",
+        "fn main() {}\n",
+    );
     rename_ok(&w, "lib/base/src/lib.rt", "get", 0, "fetch");
 }
 
@@ -481,15 +713,27 @@ fn text_in_macros_attributes_contracts_and_antt_files_blocks_items() {
         let w = Ws::two_crates(name, BASE, app);
         let ide = w.ide();
         let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
-        assert_eq!(r.kind, RefusalKind::TextualMention, "{name}: {}", r.message());
+        assert_eq!(
+            r.kind,
+            RefusalKind::TextualMention,
+            "{name}: {}",
+            r.message()
+        );
         assert!(r.message().contains("app/src/main.rt"), "{}", r.message());
     }
     let w = Ws::two_crates("antt", BASE, APP);
-    w.file("lib/base/specs/double.antt", "lemma double_ok\n  double x = x + x\n");
+    w.file(
+        "lib/base/specs/double.antt",
+        "lemma double_ok\n  double x = x + x\n",
+    );
     let ide = w.ide();
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
     assert_eq!(r.kind, RefusalKind::TextualMention);
-    assert!(r.message().contains("lib/base/specs/double.antt:2"), "{}", r.message());
+    assert!(
+        r.message().contains("lib/base/specs/double.antt:2"),
+        "{}",
+        r.message()
+    );
     // A spec file of a crate that cannot see the definition counts too: the workspace is the scope.
     let w = Ws::two_crates("antt2", BASE, APP);
     w.file("solo/BUILD.bazel", "rattle_library(name = \"solo\")\n");
@@ -498,25 +742,49 @@ fn text_in_macros_attributes_contracts_and_antt_files_blocks_items() {
     let ide = w.ide();
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
     assert_eq!(r.kind, RefusalKind::TextualMention);
-    // Measuring only crates that see the definition lets it through.
-    let off = at(&w, "lib/base/src/lib.rt", "double", 0);
-    let snap = ide.snapshot();
-    let t = snap.rename_target(&w.path("lib/base/src/lib.rt"), off).unwrap();
-    let narrow = rattle_ide::RenamePolicy { workspace_wide: false };
-    assert!(snap.plan_rename_def_with(t.def, "dbl", ide.config(), narrow).is_ok());
+    // A spec file that mentions neither name does not block, and the new name counts like the old one.
+    let w = Ws::two_crates("antt3", BASE, APP);
+    w.file("lib/base/specs/other.antt", "lemma other\n  double_ok x\n");
+    let ide = w.ide();
+    assert!(plan(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl").is_ok());
+    w.file("lib/base/specs/other.antt", "lemma other\n  dbl x\n");
+    let ide = w.ide();
+    let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
+    assert_eq!(r.kind, RefusalKind::TextualMention);
+    assert!(
+        r.message().contains("new name `dbl`")
+            && r.message().contains("lib/base/specs/other.antt:2"),
+        "{}",
+        r.message()
+    );
 }
 
 #[test]
 fn item_macros_in_the_scope_block_items() {
-    let w = Ws::two_crates("incomplete", "make_things!();\npub fn double(x: u32) -> u32 {\n    x + x\n}\n", APP);
+    let w = Ws::two_crates(
+        "incomplete",
+        "make_things!();\npub fn double(x: u32) -> u32 {\n    x + x\n}\n",
+        APP,
+    );
     let ide = w.ide();
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl");
     assert_eq!(r.kind, RefusalKind::IncompleteScope);
-    assert!(r.message().contains("lib/base/src/lib.rt:1"), "{}", r.message());
+    assert!(
+        r.message().contains("lib/base/src/lib.rt:1"),
+        "{}",
+        r.message()
+    );
     // A derive on a struct stops its field and variant names from being renamed.
-    let w = Ws::two_crates("derive", "#[derive(Debug)]\npub struct P {\n    pub a: u32,\n}\n", "use base::P;\nfn f() -> P {\n    P { a: 1 }\n}\n");
+    let w = Ws::two_crates(
+        "derive",
+        "#[derive(Debug)]\npub struct P {\n    pub a: u32,\n}\n",
+        "use base::P;\nfn f() -> P {\n    P { a: 1 }\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "a:", 0, "b"), RefusalKind::IncompleteScope);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "a:", 0, "b"),
+        RefusalKind::IncompleteScope
+    );
     // The struct itself can go.
     rename_ok(&w, "lib/base/src/lib.rt", "P ", 0, "Q");
 }
@@ -525,17 +793,39 @@ fn item_macros_in_the_scope_block_items() {
 fn new_names_must_be_identifiers() {
     let w = Ws::two_crates("invalid", BASE, APP);
     let ide = w.ide();
-    for bad in ["fn", "self", "Self", "crate", "1x", "a b", "", "a-b", "_", "r#fn", "'a", "ünï", "true", "ghost", "requires"] {
-        assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, bad), RefusalKind::InvalidName, "{bad:?}");
+    for bad in [
+        "fn", "self", "Self", "crate", "1x", "a b", "", "a-b", "_", "r#fn", "'a", "ünï", "true",
+        "ghost", "requires",
+    ] {
+        assert_eq!(
+            kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, bad),
+            RefusalKind::InvalidName,
+            "{bad:?}"
+        );
     }
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "double"), RefusalKind::UnchangedName);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "double"),
+        RefusalKind::UnchangedName
+    );
     // Locals and labels have their own rules.
     let w = Ws::new("invalid2");
-    w.file("src/lib.rt", "pub fn f(a: u32) -> u32 {\n    'l: loop {\n        break 'l;\n    }\n    a\n}\n");
+    w.file(
+        "src/lib.rt",
+        "pub fn f(a: u32) -> u32 {\n    'l: loop {\n        break 'l;\n    }\n    a\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "a: u32", 0, "Upper"), RefusalKind::InvalidName);
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "'l:", 0, "'static"), RefusalKind::InvalidName);
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "'l:", 0, "'l"), RefusalKind::UnchangedName);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "a: u32", 0, "Upper"),
+        RefusalKind::InvalidName
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "'l:", 0, "'static"),
+        RefusalKind::InvalidName
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "'l:", 0, "'l"),
+        RefusalKind::UnchangedName
+    );
     assert!(plan(&w, &ide, "src/lib.rt", "a: u32", 0, "_a").is_ok());
 }
 
@@ -547,13 +837,29 @@ fn a_new_name_that_exists_in_the_scope_collides() {
         "fn main() {}\n",
     );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "triple"), RefusalKind::Collision);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "a:", 0, "b"), RefusalKind::Collision);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "A,", 0, "B"), RefusalKind::Collision);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "triple"),
+        RefusalKind::Collision
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "a:", 0, "b"),
+        RefusalKind::Collision
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "A,", 0, "B"),
+        RefusalKind::Collision
+    );
     // A tuple struct is also a value, so it clashes with a function.
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "Tup"), RefusalKind::Collision);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "Tup"),
+        RefusalKind::Collision
+    );
     // Another namespace is fine: a braced struct is only a type.
-    let w = Ws::two_crates("collide2", "pub fn double() {}\npub struct Named {\n    pub a: u32,\n}\n", "fn main() {}\n");
+    let w = Ws::two_crates(
+        "collide2",
+        "pub fn double() {}\npub struct Named {\n    pub a: u32,\n}\n",
+        "fn main() {}\n",
+    );
     let ide = w.ide();
     assert!(plan(&w, &ide, "lib/base/src/lib.rt", "double", 0, "Named").is_ok());
 }
@@ -571,22 +877,40 @@ fn a_new_name_that_would_capture_or_be_captured_is_refused() {
     assert_eq!(r.kind, RefusalKind::Capture);
     assert!(r.message().contains("src/lib.rs.rt:3"), "{}", r.message());
     // `a` to `c`: the inner `c` would capture the use of `a` beside it.
-    assert_eq!(kind_of(&w, &ide, "src/lib.rs.rt", "a: u32", 0, "c"), RefusalKind::Capture);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rs.rt", "a: u32", 0, "c"),
+        RefusalKind::Capture
+    );
     // A sibling scope's name is no problem.
     assert!(plan(&w, &ide, "src/lib.rs.rt", "x: u32", 0, "fresh").is_ok());
     // Two parameters.
     let w = Ws::new("capture2");
-    w.file("src/lib.rt", "pub fn f(x: u32, y: u32) -> u32 {\n    x + y\n}\n");
+    w.file(
+        "src/lib.rt",
+        "pub fn f(x: u32, y: u32) -> u32 {\n    x + y\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "x: u32", 0, "y"), RefusalKind::Collision);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "x: u32", 0, "y"),
+        RefusalKind::Collision
+    );
     // A local that would take the name of an item used in its scope.
     let w = Ws::new("capture3");
-    w.file("src/lib.rt", "fn helper() -> u32 {\n    1\n}\npub fn f(x: u32) -> u32 {\n    x + helper()\n}\n");
+    w.file(
+        "src/lib.rt",
+        "fn helper() -> u32 {\n    1\n}\npub fn f(x: u32) -> u32 {\n    x + helper()\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "x: u32", 0, "helper"), RefusalKind::Capture);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "x: u32", 0, "helper"),
+        RefusalKind::Capture
+    );
     // The new name is in a contract of the function.
     let w = Ws::new("capture4");
-    w.file("src/lib.rt", "pub fn f(x: u32, n: u32) -> u32\n    requires { n > 0 }\n{\n    x\n}\n");
+    w.file(
+        "src/lib.rt",
+        "pub fn f(x: u32, n: u32) -> u32\n    requires { n > 0 }\n{\n    x\n}\n",
+    );
     let ide = w.ide();
     let r = refused(&w, &ide, "src/lib.rt", "x: u32", 0, "n");
     assert_eq!(r.kind, RefusalKind::Capture);
@@ -594,23 +918,45 @@ fn a_new_name_that_would_capture_or_be_captured_is_refused() {
 
 #[test]
 fn file_backed_modules_and_lone_carriage_returns() {
-    let w = Ws::two_crates("backed", "pub mod shapes;\npub mod wrap {\n    pub mod inner;\n}\n", "fn main() {}\n");
+    let w = Ws::two_crates(
+        "backed",
+        "pub mod shapes;\npub mod wrap {\n    pub mod inner;\n}\n",
+        "fn main() {}\n",
+    );
     w.file("lib/base/src/shapes.rt", "pub fn area() {}\n");
     w.file("lib/base/src/wrap/inner.rt", "pub fn f() {}\n");
     let ide = w.ide();
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "shapes", 0, "figures");
     assert_eq!(r.kind, RefusalKind::FileBackedModule);
-    assert!(r.message().contains("file-backed module rename not supported"), "{}", r.message());
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "wrap", 0, "other"), RefusalKind::FileBackedModule);
+    assert!(
+        r.message()
+            .contains("file-backed module rename not supported"),
+        "{}",
+        r.message()
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "wrap", 0, "other"),
+        RefusalKind::FileBackedModule
+    );
 
     // A lone carriage return is a syntax error elsewhere in the file; a local only needs its own function to be sound,
     // but its edits would be positioned wrongly, so it is refused.
     let w = Ws::new("cr");
-    w.file("src/lib.rt", "fn other() {}\r\r\n\n\nfn f(a: u32) -> u32 {\n    a\n}\n");
+    w.file(
+        "src/lib.rt",
+        "fn other() {}\r\r\n\n\nfn f(a: u32) -> u32 {\n    a\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "a: u32", 0, "b"), RefusalKind::LoneCarriageReturn);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "a: u32", 0, "b"),
+        RefusalKind::LoneCarriageReturn
+    );
     // CRLF is fine.
-    let w = Ws::two_crates("crlf", BASE, "use base::double;\r\n\r\nfn main() -> u32 {\r\n    double(2)\r\n}\r\n");
+    let w = Ws::two_crates(
+        "crlf",
+        BASE,
+        "use base::double;\r\n\r\nfn main() -> u32 {\r\n    double(2)\r\n}\r\n",
+    );
     rename_ok(&w, "lib/base/src/lib.rt", "double", 0, "dbl");
 }
 
@@ -622,17 +968,32 @@ fn trait_items_unsupported_kinds_and_forms() {
         "fn main() {}\n",
     );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "area", 0, "size"), RefusalKind::TraitMember);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "area", 1, "size"), RefusalKind::TraitMember);
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "m {", 0, "n"), RefusalKind::UnsupportedTarget);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "area", 0, "size"),
+        RefusalKind::TraitMember
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "area", 1, "size"),
+        RefusalKind::TraitMember
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "m {", 0, "n"),
+        RefusalKind::UnsupportedTarget
+    );
     // `main` of the crate root.
     let w = Ws::two_crates("main", "pub fn f() {}\n", "fn main() {}\n");
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "app/src/main.rt", "main", 0, "start"), RefusalKind::UnsupportedTarget);
+    assert_eq!(
+        kind_of(&w, &ide, "app/src/main.rt", "main", 0, "start"),
+        RefusalKind::UnsupportedTarget
+    );
     // A raw identifier.
     let w = Ws::two_crates("raw", "pub fn r#type() {}\n", "fn main() {}\n");
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "r#type", 0, "kind"), RefusalKind::UnsupportedForm);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "r#type", 0, "kind"),
+        RefusalKind::UnsupportedForm
+    );
 }
 
 #[test]
@@ -655,7 +1016,11 @@ fn messages_are_one_sentence_with_at_most_three_examples() {
     for i in 0..6 {
         app.push_str(&format!("fn t{i}(s: S) -> u32 {{\n    s.get()\n}}\n"));
     }
-    let w = Ws::two_crates("message", "pub struct S;\nimpl S {\n    pub fn get(&self) -> u32 {\n        1\n    }\n}\n", &app);
+    let w = Ws::two_crates(
+        "message",
+        "pub struct S;\nimpl S {\n    pub fn get(&self) -> u32 {\n        1\n    }\n}\n",
+        &app,
+    );
     let ide = w.ide();
     let r = refused(&w, &ide, "lib/base/src/lib.rt", "get", 0, "fetch");
     assert_eq!(r.total, 6);
@@ -673,14 +1038,23 @@ fn prepare_reports_the_name_without_a_new_name() {
     let ide = w.ide();
     let snap = ide.snapshot();
     let off = at(&w, "app/src/main.rt", "double", 1) + 2;
-    let t = snap.prepare_rename(&w.path("app/src/main.rt"), off).unwrap();
+    let t = snap
+        .prepare_rename(&w.path("app/src/main.rt"), off)
+        .unwrap();
     assert_eq!(t.placeholder, "double");
     let text = w.text("app/src/main.rt");
     assert_eq!(&text[t.span.start as usize..t.span.end as usize], "double");
     assert_eq!(t.span.start, at(&w, "app/src/main.rt", "double", 1));
     // At the end of the name counts too.
-    assert!(snap.prepare_rename(&w.path("app/src/main.rt"), t.span.end).is_ok());
-    assert_eq!(snap.prepare_rename(&w.path("app/src/main.rt"), 0).unwrap_err().kind, RefusalKind::NotAName);
+    assert!(snap
+        .prepare_rename(&w.path("app/src/main.rt"), t.span.end)
+        .is_ok());
+    assert_eq!(
+        snap.prepare_rename(&w.path("app/src/main.rt"), 0)
+            .unwrap_err()
+            .kind,
+        RefusalKind::NotAName
+    );
     let _ = Path::new("");
 }
 
@@ -690,27 +1064,51 @@ fn lowercase_pattern_names_duplicates_and_labels_in_macros() {
     let w = Ws::new("lower");
     w.file("src/lib.rt", "pub const limit: u32 = 1;\npub fn f(a: u32) -> u32 {\n    match a {\n        limit => 2,\n        _ => 3,\n    }\n}\n");
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "limit", 0, "cap"), RefusalKind::UnsupportedForm);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "limit", 0, "cap"),
+        RefusalKind::UnsupportedForm
+    );
     // A binding renamed to the name of a lowercase constant would start matching it.
     let w = Ws::new("lower2");
     w.file("src/lib.rt", "const limit: u32 = 1;\npub fn f(a: u32) -> u32 {\n    match a {\n        b => b,\n    }\n}\n");
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "b =>", 0, "limit"), RefusalKind::Capture);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "b =>", 0, "limit"),
+        RefusalKind::Capture
+    );
     // The same name where the new name is also bound by the same pattern or parameter list.
     let w = Ws::new("dups");
-    w.file("src/lib.rt", "pub fn f(x: u32, y: u32) {\n}\npub fn g(t: (u32, u32)) {\n    let (a, b) = t;\n}\n");
+    w.file(
+        "src/lib.rt",
+        "pub fn f(x: u32, y: u32) {\n}\npub fn g(t: (u32, u32)) {\n    let (a, b) = t;\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "x: u32", 0, "y"), RefusalKind::Collision);
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "a, b", 0, "b"), RefusalKind::Collision);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "x: u32", 0, "y"),
+        RefusalKind::Collision
+    );
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "a, b", 0, "b"),
+        RefusalKind::Collision
+    );
     // A name imported into another scope that has its own item of the new name.
     let w = Ws::two_crates("dupimport", BASE, "use base::double;\n\nfn dbl() {}\n");
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl"), RefusalKind::Collision);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "double", 0, "dbl"),
+        RefusalKind::Collision
+    );
     // A label named inside a macro call.
     let w = Ws::new("label");
-    w.file("src/lib.rt", "pub fn f() {\n    'a: loop {\n        helper!('a);\n        break 'a;\n    }\n}\n");
+    w.file(
+        "src/lib.rt",
+        "pub fn f() {\n    'a: loop {\n        helper!('a);\n        break 'a;\n    }\n}\n",
+    );
     let ide = w.ide();
-    assert_eq!(kind_of(&w, &ide, "src/lib.rt", "'a:", 0, "'b"), RefusalKind::TextualMention);
+    assert_eq!(
+        kind_of(&w, &ide, "src/lib.rt", "'a:", 0, "'b"),
+        RefusalKind::TextualMention
+    );
     // Two loops that carry the same label are separate definitions.
     let w = Ws::new("label2");
     w.file("src/lib.rt", "pub fn f() {\n    'a: loop {\n        break 'a;\n    }\n    'a: loop {\n        break 'a;\n    }\n}\n");
@@ -739,7 +1137,10 @@ fn methods_and_assoc_items_collide_with_other_impls_of_the_type() {
     );
     let ide = w.ide();
     // Another impl block of the same type has `build`.
-    assert_eq!(kind_of(&w, &ide, "lib/base/src/lib.rt", "make", 0, "build"), RefusalKind::Collision);
+    assert_eq!(
+        kind_of(&w, &ide, "lib/base/src/lib.rt", "make", 0, "build"),
+        RefusalKind::Collision
+    );
     // A different type's `build` is a different item.
     let p = plan(&w, &ide, "lib/base/src/lib.rt", "make", 0, "create");
     assert!(p.is_ok());

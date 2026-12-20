@@ -51,7 +51,10 @@ pub enum Res {
     ExactMany(Arc<[DefId]>),
     /// Needs type information. `narrowed` lists the candidates when cheap facts
     /// cut the set; `None` means every item of that name in the visible crates.
-    Candidate { kind: CandKind, narrowed: Option<Arc<[DefId]>> },
+    Candidate {
+        kind: CandKind,
+        narrowed: Option<Arc<[DefId]>>,
+    },
     Unresolved(Cause),
     /// Nothing to report (a pattern name that turned out to be a binding).
     Skipped,
@@ -87,8 +90,8 @@ impl Res {
 }
 
 pub const PRIMITIVES: &[&str] = &[
-    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
-    "f32", "f64",
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
 ];
 
 /// A scope: file and scope index.
@@ -116,7 +119,8 @@ impl<'a> Ctx<'a> {
     }
 
     fn scope(&self, k: ScopeKey) -> Option<&'a Scope> {
-        self.fi(FileId(k.0)).and_then(|f| f.scopes.get(k.1 as usize))
+        self.fi(FileId(k.0))
+            .and_then(|f| f.scopes.get(k.1 as usize))
     }
 
     /// The enclosing scope, crossing from a file's root to the `mod name;` that declares it.
@@ -210,7 +214,10 @@ impl<'a> Ctx<'a> {
         };
         let m = self.module_scope(key);
         let owner = self.scope(m)?.owner;
-        Some(DefId { file: FileId(m.0), idx: owner })
+        Some(DefId {
+            file: FileId(m.0),
+            idx: owner,
+        })
     }
 
     pub fn crate_root(&self, file: FileId) -> Option<DefId> {
@@ -225,7 +232,13 @@ impl<'a> Ctx<'a> {
     // ---- scope lookup ----
 
     /// The definitions a scope's own names and globs give for `name`.
-    pub fn lookup_in_scope(&self, key: ScopeKey, name: &str, mask: u8, viewer: ScopeKey) -> Vec<DefId> {
+    pub fn lookup_in_scope(
+        &self,
+        key: ScopeKey,
+        name: &str,
+        mask: u8,
+        viewer: ScopeKey,
+    ) -> Vec<DefId> {
         let mut visited = Vec::new();
         let mut out = Vec::new();
         self.lookup_rec(key, name, mask, viewer, &mut visited, &mut out, 0);
@@ -276,8 +289,13 @@ impl<'a> Ctx<'a> {
                     crate::tables::GlobSource::Enum(e) => {
                         if let Some(fi) = self.fi(e.file) {
                             for c in fi.children(e.idx) {
-                                if fi.defs[c as usize].kind == DefKind::Variant && fi.def_name(c) == name {
-                                    out.push(DefId { file: e.file, idx: c });
+                                if fi.defs[c as usize].kind == DefKind::Variant
+                                    && fi.def_name(c) == name
+                                {
+                                    out.push(DefId {
+                                        file: e.file,
+                                        idx: c,
+                                    });
                                 }
                             }
                         }
@@ -296,15 +314,21 @@ impl<'a> Ctx<'a> {
             if !found.is_empty() {
                 return found;
             }
-            let Some(sc) = self.scope((file.0, s)) else { break };
+            let Some(sc) = self.scope((file.0, s)) else {
+                break;
+            };
             if sc.kind == ScopeKind::Block && sc.parent != NONE {
                 s = sc.parent;
             } else {
                 break;
             }
         }
-        let Some(&c) = self.tables.file_crate.get(file.0 as usize) else { return Vec::new() };
-        let Some(ci) = self.tables.crates.get(c as usize) else { return Vec::new() };
+        let Some(&c) = self.tables.file_crate.get(file.0 as usize) else {
+            return Vec::new();
+        };
+        let Some(ci) = self.tables.crates.get(c as usize) else {
+            return Vec::new();
+        };
         if mask & ns::TYPES != 0 {
             if let Some(&root) = ci.dep_roots.get(name) {
                 return vec![root];
@@ -327,7 +351,9 @@ impl<'a> Ctx<'a> {
     // ---- causes ----
 
     fn near_error(&self, fi: &FileIndex, sp: Span) -> bool {
-        fi.errors.iter().any(|(e, _)| e.start <= sp.end.saturating_add(40) && sp.start <= e.end.saturating_add(40))
+        fi.errors.iter().any(|(e, _)| {
+            e.start <= sp.end.saturating_add(40) && sp.start <= e.end.saturating_add(40)
+        })
     }
 
     /// Whether any scope from `scope` outwards through its blocks and module has a macro or derive.
@@ -335,7 +361,9 @@ impl<'a> Ctx<'a> {
         let mut k = Some((file.0, scope));
         let mut hops = 0;
         while let Some(key) = k {
-            let Some(s) = self.scope(key) else { return false };
+            let Some(s) = self.scope(key) else {
+                return false;
+            };
             if s.incomplete() {
                 return true;
             }
@@ -352,7 +380,9 @@ impl<'a> Ctx<'a> {
     }
 
     fn miss_cause(&self, file: FileId, r: &Ref, extra_scope: Option<ScopeKey>) -> Cause {
-        let Some(fi) = self.fi(file) else { return Cause::NotFound };
+        let Some(fi) = self.fi(file) else {
+            return Cause::NotFound;
+        };
         if self.near_error(fi, r.span) {
             return Cause::SyntaxError;
         }
@@ -364,7 +394,12 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        if r.kind == RefKind::Path && fi.paths.get(r.path as usize).is_some_and(|p| p.ctx == PathCtx::Use) {
+        if r.kind == RefKind::Path
+            && fi
+                .paths
+                .get(r.path as usize)
+                .is_some_and(|p| p.ctx == PathCtx::Use)
+        {
             let standalone = self
                 .tables
                 .file_crate
@@ -399,7 +434,11 @@ impl<'a> Ctx<'a> {
         let mut hops = 0;
         while let Some(key) = k {
             let s = self.scope(key)?;
-            if let Some(m) = missed.iter().find(|m| m.scope == key.1 && m.cause != Cause::NotFound && m.name.as_deref().is_none_or(|n| n == name)) {
+            if let Some(m) = missed.iter().find(|m| {
+                m.scope == key.1
+                    && m.cause != Cause::NotFound
+                    && m.name.as_deref().is_none_or(|n| n == name)
+            }) {
                 return Some(m.cause);
             }
             if s.kind == ScopeKind::Module {
@@ -417,16 +456,26 @@ impl<'a> Ctx<'a> {
     // ---- members ----
 
     fn members_named(&self, d: DefId, name: &str, kinds: &[DefKind]) -> Vec<DefId> {
-        let Some(fi) = self.fi(d.file) else { return Vec::new() };
+        let Some(fi) = self.fi(d.file) else {
+            return Vec::new();
+        };
         fi.children(d.idx)
             .filter(|&c| fi.def_name(c) == name && kinds.contains(&fi.defs[c as usize].kind))
-            .map(|c| DefId { file: d.file, idx: c })
+            .map(|c| DefId {
+                file: d.file,
+                idx: c,
+            })
             .collect()
     }
 
     /// The associated items named `name` of a type, by what is cheap to know.
     fn assoc(&self, ty: DefId, name: &str) -> Res {
-        const ITEMS: &[DefKind] = &[DefKind::Fn, DefKind::Const, DefKind::TypeAlias, DefKind::Static];
+        const ITEMS: &[DefKind] = &[
+            DefKind::Fn,
+            DefKind::Const,
+            DefKind::TypeAlias,
+            DefKind::Static,
+        ];
         let mut inherent = Vec::new();
         let mut via_traits = Vec::new();
         if let Some(impls) = self.tables.type_impls.get(&ty) {
@@ -447,22 +496,35 @@ impl<'a> Ctx<'a> {
         }
         if !inherent.is_empty() {
             inherent.sort();
-            return Res::Candidate { kind: CandKind::Assoc, narrowed: Some(inherent.into()) };
+            return Res::Candidate {
+                kind: CandKind::Assoc,
+                narrowed: Some(inherent.into()),
+            };
         }
         if !via_traits.is_empty() {
             via_traits.sort();
             via_traits.dedup();
-            return Res::Candidate { kind: CandKind::Assoc, narrowed: Some(via_traits.into()) };
+            return Res::Candidate {
+                kind: CandKind::Assoc,
+                narrowed: Some(via_traits.into()),
+            };
         }
-        Res::Candidate { kind: CandKind::Assoc, narrowed: None }
+        Res::Candidate {
+            kind: CandKind::Assoc,
+            narrowed: None,
+        }
     }
 
     // ---- paths ----
 
     /// Resolves each segment of a path.
     pub fn resolve_path(&self, file: FileId, path_idx: u32) -> Vec<Res> {
-        let Some(fi) = self.fi(file) else { return Vec::new() };
-        let Some(p) = fi.paths.get(path_idx as usize) else { return Vec::new() };
+        let Some(fi) = self.fi(file) else {
+            return Vec::new();
+        };
+        let Some(p) = fi.paths.get(path_idx as usize) else {
+            return Vec::new();
+        };
         let n = p.segs.len();
         let mut out: Vec<Res> = Vec::with_capacity(n);
         let mut st = St::Start;
@@ -487,7 +549,10 @@ impl<'a> Ctx<'a> {
                 match &st {
                     St::Fail(c) => out.push(Res::Unresolved(*c)),
                     _ => {
-                        out.push(Res::Candidate { kind: CandKind::Assoc, narrowed: None });
+                        out.push(Res::Candidate {
+                            kind: CandKind::Assoc,
+                            narrowed: None,
+                        });
                         st = St::Cand;
                     }
                 }
@@ -510,7 +575,10 @@ impl<'a> Ctx<'a> {
                     st = next;
                 }
                 St::Cand => {
-                    out.push(Res::Candidate { kind: CandKind::Assoc, narrowed: None });
+                    out.push(Res::Candidate {
+                        kind: CandKind::Assoc,
+                        narrowed: None,
+                    });
                     st = St::Cand;
                 }
                 St::Fail(c) => {
@@ -523,18 +591,36 @@ impl<'a> Ctx<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn first(&self, file: FileId, fi: &FileIndex, p: &PathRec, r: &Ref, name: &str, mask: u8, n: usize) -> (Res, St) {
+    fn first(
+        &self,
+        file: FileId,
+        fi: &FileIndex,
+        p: &PathRec,
+        r: &Ref,
+        name: &str,
+        mask: u8,
+        n: usize,
+    ) -> (Res, St) {
         let defs_res = |defs: Vec<DefId>| {
             let res = Res::from_defs(defs.clone());
             (res, St::Defs(defs))
         };
         if p.global {
-            return match self.tables.file_crate.get(file.0 as usize).and_then(|&c| self.tables.crates.get(c as usize)) {
+            return match self
+                .tables
+                .file_crate
+                .get(file.0 as usize)
+                .and_then(|&c| self.tables.crates.get(c as usize))
+            {
                 Some(ci) => match ci.dep_roots.get(name) {
                     Some(&root) => defs_res(vec![root]),
                     None => {
                         let c = self.miss_cause(file, r, None);
-                        let c = if c == Cause::NotFound { Cause::ExternalCrate } else { c };
+                        let c = if c == Cause::NotFound {
+                            Cause::ExternalCrate
+                        } else {
+                            c
+                        };
                         (Res::Unresolved(c), St::Fail(c))
                     }
                 },
@@ -554,12 +640,18 @@ impl<'a> Ctx<'a> {
             "self" => {
                 let m = self.module_scope((file.0, p.scope));
                 let owner = self.scope(m).map(|s| s.owner).unwrap_or(0);
-                return defs_res(vec![DefId { file: FileId(m.0), idx: owner }]);
+                return defs_res(vec![DefId {
+                    file: FileId(m.0),
+                    idx: owner,
+                }]);
             }
             "super" => {
                 let m = self.module_scope((file.0, p.scope));
                 let owner = self.scope(m).map(|s| s.owner).unwrap_or(0);
-                return match self.parent_module(DefId { file: FileId(m.0), idx: owner }) {
+                return match self.parent_module(DefId {
+                    file: FileId(m.0),
+                    idx: owner,
+                }) {
                     Some(d) => defs_res(vec![d]),
                     None => {
                         let c = self.no_parent_cause(file);
@@ -571,11 +663,20 @@ impl<'a> Ctx<'a> {
                 if p.ctx_def == NONE {
                     return (Res::Unresolved(Cause::NotFound), St::Fail(Cause::NotFound));
                 }
-                let ctx = DefId { file, idx: p.ctx_def };
+                let ctx = DefId {
+                    file,
+                    idx: p.ctx_def,
+                };
                 return match fi.defs.get(p.ctx_def as usize).map(|d| d.kind) {
                     Some(DefKind::Impl) => match self.tables.impl_self.get(&ctx) {
                         Some(targets) if !targets.is_empty() => defs_res(targets.clone()),
-                        _ => (Res::Candidate { kind: CandKind::Assoc, narrowed: None }, St::Cand),
+                        _ => (
+                            Res::Candidate {
+                                kind: CandKind::Assoc,
+                                narrowed: None,
+                            },
+                            St::Cand,
+                        ),
                     },
                     Some(_) => defs_res(vec![ctx]),
                     None => (Res::Unresolved(Cause::NotFound), St::Fail(Cause::NotFound)),
@@ -596,7 +697,15 @@ impl<'a> Ctx<'a> {
     }
 
     /// One more segment after `cur`.
-    fn step(&self, file: FileId, r: &Ref, cur: &[DefId], name: &str, mask: u8, viewer: ScopeKey) -> (Res, St) {
+    fn step(
+        &self,
+        file: FileId,
+        r: &Ref,
+        cur: &[DefId],
+        name: &str,
+        mask: u8,
+        viewer: ScopeKey,
+    ) -> (Res, St) {
         let mut found: Vec<DefId> = Vec::new();
         let mut assoc: Option<Res> = None;
         let mut cause: Option<Cause> = None;
@@ -630,9 +739,21 @@ impl<'a> Ctx<'a> {
                     found.extend(v);
                 }
                 DefKind::Trait => {
-                    let m = self.members_named(d, name, &[DefKind::Fn, DefKind::Const, DefKind::TypeAlias, DefKind::Static]);
+                    let m = self.members_named(
+                        d,
+                        name,
+                        &[
+                            DefKind::Fn,
+                            DefKind::Const,
+                            DefKind::TypeAlias,
+                            DefKind::Static,
+                        ],
+                    );
                     if m.is_empty() {
-                        assoc = Some(Res::Candidate { kind: CandKind::Assoc, narrowed: None });
+                        assoc = Some(Res::Candidate {
+                            kind: CandKind::Assoc,
+                            narrowed: None,
+                        });
                     }
                     found.extend(m);
                 }
@@ -648,7 +769,9 @@ impl<'a> Ctx<'a> {
         }
         if let Some(a) = assoc {
             // An associated item that no impl, trait or type anywhere has is a miss.
-            if matches!(a, Res::Candidate { narrowed: None, .. }) && !self.tables.member_names.contains(name) {
+            if matches!(a, Res::Candidate { narrowed: None, .. })
+                && !self.tables.member_names.contains(name)
+            {
                 let c = self.miss_cause(file, r, None);
                 return (Res::Unresolved(c), St::Fail(c));
             }
@@ -662,20 +785,34 @@ impl<'a> Ctx<'a> {
     }
 
     /// The resolution of a ref that is not part of a path walk.
-    pub fn resolve_member_ref(&self, file: FileId, fi: &FileIndex, r: &Ref, paths: &[Vec<Res>]) -> Res {
+    pub fn resolve_member_ref(
+        &self,
+        file: FileId,
+        fi: &FileIndex,
+        r: &Ref,
+        paths: &[Vec<Res>],
+    ) -> Res {
         let name = fi.slice(r.span);
         match r.kind {
             RefKind::Label => Res::Exact(DefId { file, idx: r.local }),
             RefKind::Field => {
-                if self.tables.field_names.contains(name) || (!name.is_empty() && name.bytes().all(|b| b.is_ascii_digit())) {
-                    Res::Candidate { kind: CandKind::Field, narrowed: None }
+                if self.tables.field_names.contains(name)
+                    || (!name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    Res::Candidate {
+                        kind: CandKind::Field,
+                        narrowed: None,
+                    }
                 } else {
                     Res::Unresolved(self.miss_cause(file, r, None))
                 }
             }
             RefKind::Method => {
                 if self.tables.method_names.contains(name) {
-                    Res::Candidate { kind: CandKind::Method, narrowed: None }
+                    Res::Candidate {
+                        kind: CandKind::Method,
+                        narrowed: None,
+                    }
                 } else {
                     Res::Unresolved(self.miss_cause(file, r, None))
                 }
@@ -702,7 +839,10 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 if self.tables.field_names.contains(name) {
-                    Res::Candidate { kind: CandKind::Field, narrowed: None }
+                    Res::Candidate {
+                        kind: CandKind::Field,
+                        narrowed: None,
+                    }
                 } else {
                     Res::Unresolved(self.miss_cause(file, r, None))
                 }

@@ -785,11 +785,8 @@ fn stdout_stays_clean_when_the_client_vanishes() {
 }
 
 /// Opening a broken file right after the handshake must still publish its
-/// errors. Known to fail intermittently: `Ide::rebuild` returns without
-/// building when the background indexer holds the build lock, so the snapshot
-/// that `publishDiagnostics` reads can lack the just-opened text.
+/// errors, whether or not the background indexer is still scanning.
 #[test]
-#[ignore = "known race between didOpen and the initial index build"]
 fn diagnostics_on_open_straight_after_initialize() {
     let ws = Workspace::new();
     let bad_uri = file_uri(&ws.path("app/src/bad.rt"));

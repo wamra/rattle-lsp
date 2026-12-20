@@ -52,12 +52,16 @@ pub struct Table {
 pub fn resolution_table(snap: &Snapshot) -> Table {
     let mut t = Table::default();
     for (i, f) in snap.files.iter().enumerate() {
-        let (Some(fi), Some(fr)) = (f, snap.file_res(FileId(i as u32))) else { continue };
+        let (Some(fi), Some(fr)) = (f, snap.file_res(FileId(i as u32))) else {
+            continue;
+        };
         t.files += 1;
         for (ri, r) in fi.refs.iter().enumerate() {
             let res = &fr.res[ri];
             let local = match res {
-                Res::Exact(d) => snap.file(d.file).is_some_and(|f| f.defs[d.idx as usize].kind.is_local()),
+                Res::Exact(d) => snap
+                    .file(d.file)
+                    .is_some_and(|f| f.defs[d.idx as usize].kind.is_local()),
                 _ => false,
             };
             t.overall.add(res, local);
@@ -67,9 +71,13 @@ pub fn resolution_table(snap: &Snapshot) -> Table {
                 t.use_paths.add(res, local);
             }
             if let Res::Unresolved(Cause::NotFound) = res {
-                *t.not_found_names.entry(fi.slice(r.span).to_owned()).or_default() += 1;
+                *t.not_found_names
+                    .entry(fi.slice(r.span).to_owned())
+                    .or_default() += 1;
                 if is_use {
-                    *t.not_found_use_names.entry(fi.slice(r.span).to_owned()).or_default() += 1;
+                    *t.not_found_use_names
+                        .entry(fi.slice(r.span).to_owned())
+                        .or_default() += 1;
                 }
             }
             if let Res::Unresolved(Cause::MacroScope) = res {
@@ -86,9 +94,17 @@ pub fn resolution_table(snap: &Snapshot) -> Table {
 /// 1-based line and column (in characters) of a byte offset.
 pub fn line_col(text: &str, offset: u32) -> (usize, usize) {
     let end = (offset as usize).min(text.len());
-    let end = (0..=end).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+    let end = (0..=end)
+        .rev()
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(0);
     let before = &text[..end];
     let line = before.matches('\n').count() + 1;
-    let col = before.rsplit('\n').next().map(|l| l.chars().count()).unwrap_or(0) + 1;
+    let col = before
+        .rsplit('\n')
+        .next()
+        .map(|l| l.chars().count())
+        .unwrap_or(0)
+        + 1;
     (line, col)
 }

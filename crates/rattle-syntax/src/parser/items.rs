@@ -3,9 +3,9 @@
 use super::extent;
 use super::to_size;
 use super::types::PathMode;
-use rowan::TextRange;
 use super::{Marker, Parser};
 use crate::syntax_kind::SyntaxKind::*;
+use rowan::TextRange;
 
 impl Parser<'_> {
     /// Items up to the end of the input, or up to a `}` when `in_braces`.
@@ -296,7 +296,8 @@ impl Parser<'_> {
             SELF_KW => true,
             MUT_KW => self.nth(1) == SELF_KW,
             AMP => {
-                let pin = self.nth_is_word(1, "pin") && matches!(self.nth(2), MUT_KW | CONST_KW | SELF_KW);
+                let pin = self.nth_is_word(1, "pin")
+                    && matches!(self.nth(2), MUT_KW | CONST_KW | SELF_KW);
                 matches!(self.nth(1), LIFETIME | SELF_KW)
                     || (self.nth(1) == MUT_KW && self.nth(2) == SELF_KW)
                     || pin
@@ -361,7 +362,11 @@ impl Parser<'_> {
     }
 
     fn at_pin_field(&self) -> bool {
-        self.at_word("pin") && matches!(self.nth(1), IDENT | SELF_KW | SELF_TYPE_KW | MUT_KW | CONST_KW)
+        self.at_word("pin")
+            && matches!(
+                self.nth(1),
+                IDENT | SELF_KW | SELF_TYPE_KW | MUT_KW | CONST_KW
+            )
     }
 
     fn record_field_list(&mut self) {
@@ -687,4 +692,3 @@ impl Parser<'_> {
         self.complete(cp, GHOST_ITEM);
     }
 }
-

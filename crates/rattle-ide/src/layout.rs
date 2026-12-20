@@ -94,16 +94,28 @@ pub struct Layout {
 }
 
 fn skip_dir(name: &str) -> bool {
-    name.starts_with('.') || name == "target" || name == "node_modules" || name.starts_with("bazel-")
+    name.starts_with('.')
+        || name == "target"
+        || name == "node_modules"
+        || name.starts_with("bazel-")
 }
 
 /// All files under `root`, grouped by kind. A symlink to a file counts as that
 /// file (under the link's own path); a symlink to a directory is not followed.
-fn walk(root: &Path, cfg: &Config, layout: &mut Layout, builds: &mut Vec<PathBuf>, modules: &mut Vec<PathBuf>) {
+fn walk(
+    root: &Path,
+    cfg: &Config,
+    layout: &mut Layout,
+    builds: &mut Vec<PathBuf>,
+    modules: &mut Vec<PathBuf>,
+) {
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if depth > cfg.max_dir_depth {
-            layout.skipped.push(NotAnalysed { path: dir, reason: NotAnalysedReason::DepthCap });
+            layout.skipped.push(NotAnalysed {
+                path: dir,
+                reason: NotAnalysedReason::DepthCap,
+            });
             continue;
         }
         let Ok(rd) = fs::read_dir(&dir) else { continue };
@@ -112,7 +124,8 @@ fn walk(root: &Path, cfg: &Config, layout: &mut Layout, builds: &mut Vec<PathBuf
         for e in entries {
             let Ok(ft) = e.file_type() else { continue };
             let path = e.path();
-            let is_file = ft.is_file() || (ft.is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_file()));
+            let is_file =
+                ft.is_file() || (ft.is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_file()));
             let name = e.file_name().to_string_lossy().into_owned();
             if ft.is_dir() {
                 if !skip_dir(&name) {
@@ -142,7 +155,11 @@ fn module_root(dir: &Path, cache: &mut HashMap<PathBuf, PathBuf>, fallback: &Pat
     }
     let found = dir
         .ancestors()
-        .find(|a| ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"].iter().any(|f| a.join(f).is_file()))
+        .find(|a| {
+            ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"]
+                .iter()
+                .any(|f| a.join(f).is_file())
+        })
         .map(Path::to_path_buf)
         .unwrap_or_else(|| fallback.to_path_buf());
     cache.insert(dir.to_path_buf(), found.clone());
@@ -151,12 +168,20 @@ fn module_root(dir: &Path, cache: &mut HashMap<PathBuf, PathBuf>, fallback: &Pat
 
 /// Lists the files under `roots` and the crates their `BUILD.bazel` files declare.
 pub fn discover(roots: &[PathBuf], cfg: &Config) -> Layout {
-    let mut layout = Layout { roots: roots.to_vec(), ..Layout::default() };
+    let mut layout = Layout {
+        roots: roots.to_vec(),
+        ..Layout::default()
+    };
     let (mut builds, mut modules) = (Vec::new(), Vec::new());
     for r in roots {
         walk(r, cfg, &mut layout, &mut builds, &mut modules);
     }
-    let known: HashSet<&Path> = layout.rt_files.iter().chain(layout.rs_files.iter()).map(PathBuf::as_path).collect();
+    let known: HashSet<&Path> = layout
+        .rt_files
+        .iter()
+        .chain(layout.rs_files.iter())
+        .map(PathBuf::as_path)
+        .collect();
 
     struct Raw {
         rule: Rule,
@@ -168,11 +193,21 @@ pub fn discover(roots: &[PathBuf], cfg: &Config) -> Layout {
     let mut raws: Vec<Raw> = Vec::new();
     for b in &builds {
         let Some(dir) = b.parent() else { continue };
-        let Ok(text) = fs::read_to_string(b) else { continue };
+        let Ok(text) = fs::read_to_string(b) else {
+            continue;
+        };
         let module = module_root(dir, &mut cache, dir);
-        let pkg = dir.strip_prefix(&module).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let pkg = dir
+            .strip_prefix(&module)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
         for rule in bazel::scan_rules(&text) {
-            raws.push(Raw { rule, dir: dir.to_path_buf(), module: module.clone(), pkg: pkg.clone() });
+            raws.push(Raw {
+                rule,
+                dir: dir.to_path_buf(),
+                module: module.clone(),
+                pkg: pkg.clone(),
+            });
         }
     }
     // Module names, for `@name//..` labels.
@@ -196,7 +231,11 @@ pub fn discover(roots: &[PathBuf], cfg: &Config) -> Layout {
         let root = match &r.rule.root {
             Some(rel) => r.dir.join(rel),
             None => {
-                let stem = if r.rule.rule == "rattle_library" { "lib" } else { "main" };
+                let stem = if r.rule.rule == "rattle_library" {
+                    "lib"
+                } else {
+                    "main"
+                };
                 let rt = r.dir.join("src").join(format!("{stem}.rt"));
                 let rs = r.dir.join("src").join(format!("{stem}.rs"));
                 if known.contains(rs.as_path()) && !known.contains(rt.as_path()) {
@@ -219,19 +258,26 @@ pub fn discover(roots: &[PathBuf], cfg: &Config) -> Layout {
         });
     }
     // Dependencies by label.
-    let core_idx = |module: &Path, by_key: &HashMap<(PathBuf, String, String), usize>, crates: &[CrateDef]| {
-        by_key
-            .get(&(module.to_path_buf(), "library/core".to_owned(), "core".to_owned()))
-            .copied()
-            .or_else(|| crates.iter().position(|c| c.name == "core"))
-    };
+    let core_idx =
+        |module: &Path, by_key: &HashMap<(PathBuf, String, String), usize>, crates: &[CrateDef]| {
+            by_key
+                .get(&(
+                    module.to_path_buf(),
+                    "library/core".to_owned(),
+                    "core".to_owned(),
+                ))
+                .copied()
+                .or_else(|| crates.iter().position(|c| c.name == "core"))
+        };
     let mut seen_keys: HashSet<(PathBuf, String, String)> = HashSet::new();
     for r in &raws {
         let key = (r.module.clone(), r.pkg.clone(), r.rule.name.clone());
         if !seen_keys.insert(key.clone()) {
             continue;
         }
-        let Some(&me) = by_key.get(&key) else { continue };
+        let Some(&me) = by_key.get(&key) else {
+            continue;
+        };
         let mut deps = Vec::new();
         let mut unknown = Vec::new();
         let mut labels: Vec<String> = r.rule.deps.clone();
@@ -247,7 +293,10 @@ pub fn discover(roots: &[PathBuf], cfg: &Config) -> Layout {
                 continue;
             };
             let module = match &label.repo {
-                Some(repo) => module_names.get(repo).cloned().unwrap_or_else(|| r.module.clone()),
+                Some(repo) => module_names
+                    .get(repo)
+                    .cloned()
+                    .unwrap_or_else(|| r.module.clone()),
                 None => r.module.clone(),
             };
             let pkg = label.package.clone().unwrap_or_else(|| r.pkg.clone());
@@ -275,7 +324,12 @@ pub fn discover(roots: &[PathBuf], cfg: &Config) -> Layout {
 
 /// `.rs` files that belong to a crate: under the `src/` of a discovered package.
 pub fn rs_in_crates(layout: &Layout) -> Vec<PathBuf> {
-    let dirs: Vec<PathBuf> = layout.crates.iter().filter(|c| !c.standalone).map(|c| c.pkg_dir.join("src")).collect();
+    let dirs: Vec<PathBuf> = layout
+        .crates
+        .iter()
+        .filter(|c| !c.standalone)
+        .map(|c| c.pkg_dir.join("src"))
+        .collect();
     let set: HashSet<&Path> = dirs.iter().map(PathBuf::as_path).collect();
     layout
         .rs_files
@@ -306,14 +360,22 @@ mod tests {
     fn discovers_crates_and_dependencies() {
         let root = temp_dir("layout");
         write(&root, "MODULE.bazel", "module(name = \"w\")");
-        write(&root, "lib/a/BUILD.bazel", "rattle_library(name = \"a\", deps = [\"//lib/b\", \"//third/x\"])");
+        write(
+            &root,
+            "lib/a/BUILD.bazel",
+            "rattle_library(name = \"a\", deps = [\"//lib/b\", \"//third/x\"])",
+        );
         write(&root, "lib/a/src/lib.rt", "");
-        write(&root, "lib/b/BUILD.bazel", "rattle_library(name = \"b\")\nrattle_binary(name = \"bb\", deps = [\":b\"])");
+        write(
+            &root,
+            "lib/b/BUILD.bazel",
+            "rattle_library(name = \"b\")\nrattle_binary(name = \"bb\", deps = [\":b\"])",
+        );
         write(&root, "lib/b/src/lib.rt", "");
         write(&root, "lib/b/src/helper.rs", "");
         write(&root, "lib/b/src/main.rt", "");
         write(&root, "other.rt", "");
-        let l = discover(&[root.clone()], &Config::default());
+        let l = discover(std::slice::from_ref(&root), &Config::default());
         assert_eq!(l.crates.len(), 3);
         let a = l.crates.iter().position(|c| c.name == "a").unwrap();
         let b = l.crates.iter().position(|c| c.name == "b").unwrap();
@@ -332,10 +394,16 @@ mod tests {
     fn depth_cap_is_reported() {
         let root = temp_dir("depth");
         write(&root, "a/b/c/d/e.rt", "");
-        let cfg = Config { max_dir_depth: 2, ..Config::default() };
-        let l = discover(&[root.clone()], &cfg);
+        let cfg = Config {
+            max_dir_depth: 2,
+            ..Config::default()
+        };
+        let l = discover(std::slice::from_ref(&root), &cfg);
         assert!(l.rt_files.is_empty());
-        assert!(l.skipped.iter().any(|s| s.reason == NotAnalysedReason::DepthCap));
+        assert!(l
+            .skipped
+            .iter()
+            .any(|s| s.reason == NotAnalysedReason::DepthCap));
         let _ = fs::remove_dir_all(&root);
     }
 }
