@@ -109,6 +109,8 @@ pub mod flags {
     pub const EXPORTED: u16 = 16;
     /// A module marked `#[lang = "prelude"]`.
     pub const PRELUDE: u16 = 32;
+    /// An item with a `#[derive(..)]` attribute.
+    pub const HAS_DERIVE: u16 = 64;
 }
 
 #[derive(Clone, Debug)]

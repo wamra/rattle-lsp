@@ -13,10 +13,12 @@ use lsp_types::{
     CallHierarchyServerCapability, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams,
     DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents,
-    HoverParams, HoverProviderCapability, InitializeParams, MarkupContent, MarkupKind,
-    NumberOrString, OneOf, PublishDiagnosticsParams, ReferenceParams, SaveOptions,
-    ServerCapabilities, SymbolInformation, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Uri, WorkspaceSymbolParams, WorkspaceSymbolResponse,
+    DocumentChanges, HoverParams, HoverProviderCapability, InitializeParams, MarkupContent,
+    MarkupKind, NumberOrString, OneOf, OptionalVersionedTextDocumentIdentifier,
+    PrepareRenameResponse, PublishDiagnosticsParams, ReferenceParams, RenameOptions, RenameParams,
+    SaveOptions, ServerCapabilities, SymbolInformation, TextDocumentEdit, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceEdit,
+    WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -61,6 +63,14 @@ type HandlerResult = Result<Value, HandlerError>;
 
 fn log(msg: &str) {
     eprintln!("rattle-lsp: {msg}");
+}
+
+fn refused(r: &analysis::RenameRefusal) -> HandlerError {
+    HandlerError::new(ErrorCode::RequestFailed, r.message())
+}
+
+fn not_open() -> HandlerError {
+    HandlerError::new(ErrorCode::RequestFailed, "Rename refused: the document is not open.")
 }
 
 fn parse<P: DeserializeOwned>(params: Value) -> Result<P, HandlerError> {
@@ -108,6 +118,10 @@ pub fn capabilities_for(encoding: PositionEncoding, features: &Features) -> Serv
         call_hierarchy_provider: features
             .call_hierarchy
             .then_some(CallHierarchyServerCapability::Simple(true)),
+        rename_provider: features.rename.then_some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
         ..ServerCapabilities::default()
     }
 }
@@ -119,6 +133,8 @@ pub struct Server {
     documents: Documents,
     workspace: Workspace,
     encoding: PositionEncoding,
+    /// The client accepts `documentChanges` in a workspace edit.
+    document_changes: bool,
     shutdown_requested: bool,
 }
 
@@ -155,6 +171,13 @@ impl Server {
             .as_ref()
             .and_then(|g| g.position_encodings.as_deref());
         let encoding = PositionEncoding::negotiate(offered);
+        let document_changes = params
+            .capabilities
+            .workspace
+            .as_ref()
+            .and_then(|w| w.workspace_edit.as_ref())
+            .and_then(|e| e.document_changes)
+            .unwrap_or(false);
         #[allow(deprecated)]
         let root_uri = params.root_uri.clone();
         let folders = params
@@ -187,6 +210,7 @@ impl Server {
             documents: Documents::new(encoding),
             workspace,
             encoding,
+            document_changes,
             shutdown_requested: false,
         })
     }
@@ -276,6 +300,8 @@ impl Server {
             "callHierarchy/outgoingCalls" if self.features.call_hierarchy => {
                 self.outgoing_calls(parse(params)?)
             }
+            "textDocument/prepareRename" if self.features.rename => self.prepare_rename(parse(params)?),
+            "textDocument/rename" if self.features.rename => self.rename(parse(params)?),
             _ => Err(HandlerError::new(
                 ErrorCode::MethodNotFound,
                 format!("method not found: {method}"),
@@ -476,6 +502,74 @@ impl Server {
             })
             .collect();
         to_json(calls)
+    }
+
+    fn prepare_rename(&self, p: TextDocumentPositionParams) -> HandlerResult {
+        let uri = p.text_document.uri;
+        let Some(doc) = self.documents.get(&uri) else {
+            return Err(not_open());
+        };
+        let offset = doc.index.offset(p.position);
+        match self.analysis.prepare_rename(&uri, offset) {
+            Ok(r) => to_json(PrepareRenameResponse::RangeWithPlaceholder {
+                range: doc.index.range(r.range),
+                placeholder: r.placeholder,
+            }),
+            Err(refusal) => Err(refused(&refusal)),
+        }
+    }
+
+    fn rename(&self, p: RenameParams) -> HandlerResult {
+        let pos = p.text_document_position;
+        let uri = pos.text_document.uri;
+        let Some(doc) = self.documents.get(&uri) else {
+            return Err(not_open());
+        };
+        let offset = doc.index.offset(pos.position);
+        let edits = match self.analysis.rename(&uri, offset, &p.new_name) {
+            Ok(e) => e,
+            Err(refusal) => return Err(refused(&refusal)),
+        };
+        let mut resolver = self.resolver();
+        let mut per_file: Vec<(Uri, Option<i32>, Vec<lsp_types::TextEdit>)> = Vec::new();
+        for f in &edits.files {
+            // A range that cannot be converted would put an edit in the wrong place: give up instead.
+            let Some(index) = resolver.index(&f.uri) else {
+                return Err(HandlerError::new(
+                    ErrorCode::RequestFailed,
+                    format!("Rename refused: the text of {} is not available.", f.uri.as_str()),
+                ));
+            };
+            let list = f
+                .edits
+                .iter()
+                .map(|e| lsp_types::TextEdit { range: index.range(e.range), new_text: e.new_text.clone() })
+                .collect();
+            let version = self.documents.get(&f.uri).map(|d| d.version);
+            per_file.push((f.uri.clone(), version, list));
+        }
+        let edit = if self.document_changes {
+            WorkspaceEdit {
+                changes: None,
+                document_changes: Some(DocumentChanges::Edits(
+                    per_file
+                        .into_iter()
+                        .map(|(uri, version, edits)| TextDocumentEdit {
+                            text_document: OptionalVersionedTextDocumentIdentifier { uri, version },
+                            edits: edits.into_iter().map(OneOf::Left).collect(),
+                        })
+                        .collect(),
+                )),
+                change_annotations: None,
+            }
+        } else {
+            WorkspaceEdit {
+                changes: Some(per_file.into_iter().map(|(uri, _, edits)| (uri, edits)).collect()),
+                document_changes: None,
+                change_annotations: None,
+            }
+        };
+        to_json(edit)
     }
 
     fn hover(&self, p: HoverParams) -> HandlerResult {

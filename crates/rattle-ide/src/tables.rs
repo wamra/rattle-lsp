@@ -104,7 +104,7 @@ pub struct BuildInput<'a> {
     pub crates: &'a [CrateDef],
 }
 
-fn ns_of(d: &Def) -> u8 {
+pub(crate) fn ns_of(d: &Def) -> u8 {
     match d.kind {
         DefKind::Module | DefKind::Enum | DefKind::Trait | DefKind::TypeAlias | DefKind::ExternCrate => ns::TYPES,
         DefKind::Struct => {

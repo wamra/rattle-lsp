@@ -70,6 +70,11 @@ impl Ide {
         }
     }
 
+    /// The limits this workspace was created with.
+    pub fn config(&self) -> &Config {
+        &self.shared.cfg
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.shared.state.lock().unwrap_or_else(|e| e.into_inner())
     }

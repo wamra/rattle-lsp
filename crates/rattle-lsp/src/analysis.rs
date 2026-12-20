@@ -141,6 +141,8 @@ pub struct RefHit {
 pub struct Features {
     pub workspace_symbols: bool,
     pub call_hierarchy: bool,
+    /// `prepareRename` and `rename`.
+    pub rename: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,30 +186,105 @@ pub struct PrepareRename {
     pub placeholder: String,
 }
 
-/// Why a rename or prepareRename was refused.
+/// A place named by a refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusalSite {
+    pub uri: Uri,
+    pub range: ByteRange,
+    /// 1-based; 0 when the whole file is meant.
+    pub line: u32,
+    /// `path:line`, as it appears in the message.
+    pub shown: String,
+}
+
+/// What a refusal carries: the sentence for the user and the places it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusalInfo {
+    /// One sentence starting "Rename refused:".
+    pub message: String,
+    /// Up to three example places.
+    pub sites: Vec<RefusalSite>,
+    /// How many places there are in all.
+    pub total: usize,
+}
+
+impl RefusalInfo {
+    /// A refusal without places.
+    pub fn new(message: impl Into<String>) -> Self {
+        RefusalInfo { message: message.into(), sites: Vec::new(), total: 0 }
+    }
+}
+
+/// Why a rename or prepareRename was refused. Every variant but
+/// [`RenameRefusal::NotSupported`] carries the sentence and the places.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RenameRefusal {
     /// The analysis does not implement renaming.
     NotSupported,
-    /// There is no symbol at the position.
-    NothingToRename,
-    /// The symbol cannot be renamed (for example it is defined elsewhere).
-    NotRenameable(String),
-    /// The new name is not a valid identifier.
-    InvalidName(String),
-    /// The new name would clash with an existing item.
-    Conflict(String),
+    /// The position is not on a name, or the file is unknown.
+    NothingToRename(RefusalInfo),
+    /// A keyword, a built-in, `self`, `Self`, `crate`, `super`, a lifetime or an alias.
+    NotAName(RefusalInfo),
+    /// A kind of definition that is not renamed.
+    UnsupportedTarget(RefusalInfo),
+    /// A spelling or syntax shape that is not handled.
+    UnsupportedForm(RefusalInfo),
+    /// The name is inside a macro call, an attribute or a contract body.
+    InsideMacroOrContract(RefusalInfo),
+    /// The name does not resolve to a definition.
+    UnresolvedName(RefusalInfo),
+    /// The position stands for more than one definition.
+    AmbiguousTarget(RefusalInfo),
+    /// The definition, or a file to edit, is outside the workspace roots.
+    OutsideWorkspace(RefusalInfo),
+    IndexingIncomplete(RefusalInfo),
+    /// Files that could use the name are not analysed.
+    FilesNotAnalysed(RefusalInfo),
+    /// Files that could use the name have syntax errors.
+    SyntaxErrors(RefusalInfo),
+    /// Uses that are matched by name only.
+    CandidateUses(RefusalInfo),
+    /// Uses of the same name that did not resolve.
+    UnresolvedSameName(RefusalInfo),
+    /// The name appears as text in a macro, attribute, contract or `.antt` file.
+    TextualMention(RefusalInfo),
+    /// An item macro or derive could define or use names in a scope that sees the item.
+    IncompleteScope(RefusalInfo),
+    /// The new name is not a valid identifier, or is a keyword.
+    InvalidName(RefusalInfo),
+    UnchangedName(RefusalInfo),
+    /// The new name is already defined in the same scope.
+    Collision(RefusalInfo),
+    /// The new name would change what some use refers to.
+    Capture(RefusalInfo),
+    /// `mod name;`, or a module that holds one.
+    FileBackedModule(RefusalInfo),
+    LoneCarriageReturn(RefusalInfo),
+    /// The item takes part in a trait.
+    TraitMember(RefusalInfo),
+    /// The edited text does not index as expected, or the workspace moved on while planning.
+    VerificationFailed(RefusalInfo),
 }
 
 impl RenameRefusal {
-    pub fn message(&self) -> String {
+    /// The sentence and places, for every variant but `NotSupported`.
+    pub fn info(&self) -> Option<&RefusalInfo> {
+        use RenameRefusal::*;
         match self {
-            RenameRefusal::NotSupported => "rename is not supported".to_owned(),
-            RenameRefusal::NothingToRename => "no symbol to rename at this position".to_owned(),
-            RenameRefusal::NotRenameable(why) => format!("cannot rename: {why}"),
-            RenameRefusal::InvalidName(why) => format!("invalid name: {why}"),
-            RenameRefusal::Conflict(why) => format!("name conflict: {why}"),
+            NotSupported => None,
+            NothingToRename(i) | NotAName(i) | UnsupportedTarget(i) | UnsupportedForm(i) | InsideMacroOrContract(i)
+            | UnresolvedName(i) | AmbiguousTarget(i) | OutsideWorkspace(i) | IndexingIncomplete(i) | FilesNotAnalysed(i)
+            | SyntaxErrors(i) | CandidateUses(i) | UnresolvedSameName(i) | TextualMention(i) | IncompleteScope(i)
+            | InvalidName(i) | UnchangedName(i) | Collision(i) | Capture(i) | FileBackedModule(i)
+            | LoneCarriageReturn(i) | TraitMember(i) | VerificationFailed(i) => Some(i),
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self.info() {
+            Some(i) => i.message.clone(),
+            None => "Rename refused: rename is not supported.".to_owned(),
         }
     }
 }
@@ -327,7 +404,8 @@ mod tests {
         assert!(a.prepare_call_hierarchy(&uri, 0).is_empty());
         assert_eq!(a.prepare_rename(&uri, 0), Err(RenameRefusal::NotSupported));
         assert_eq!(a.rename(&uri, 0, "n"), Err(RenameRefusal::NotSupported));
-        assert!(RenameRefusal::Conflict("x".into()).message().contains("x"));
+        assert!(RenameRefusal::Collision(RefusalInfo::new("Rename refused: x.")).message().contains("x"));
+        assert_eq!(RenameRefusal::NotSupported.message(), "Rename refused: rename is not supported.");
     }
 
     #[test]

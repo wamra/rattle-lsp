@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use lsp_types::Uri;
 use rattle_ide::{
-    CallEdgeData, CallItemData, Config, Confidence, Ide, Loc, SymKind, SymbolNode, WsSymbol,
+    CallEdgeData, CallItemData, Config, Confidence, Ide, Loc, Refusal, RefusalKind, SymKind, SymbolNode, WsSymbol,
 };
 
 use crate::analysis::{
-    Analysis, ByteRange, CallEdge, CallItem, Diag, Features, HoverInfo, Location, RefHit, Severity,
-    Symbol, SymbolKind, WorkspaceSymbol,
+    Analysis, ByteRange, CallEdge, CallItem, Diag, FileEdit, Features, HoverInfo, Location, PrepareRename,
+    RefHit, RefusalInfo, RefusalSite, RenameEdits, RenameRefusal, Severity, Symbol, SymbolKind, TextEdit,
+    WorkspaceSymbol,
 };
 use crate::paths::{path_to_uri, uri_to_path};
 
@@ -136,6 +137,60 @@ fn path_of(uri: &Uri) -> Option<PathBuf> {
     uri_to_path(uri)
 }
 
+fn refusal(r: Refusal) -> RenameRefusal {
+    let info = RefusalInfo {
+        message: r.message(),
+        sites: r
+            .sites
+            .iter()
+            .filter_map(|s| {
+                Some(RefusalSite { uri: path_to_uri(&s.path)?, range: byte_range(s.span), line: s.line, shown: s.shown.clone() })
+            })
+            .collect(),
+        total: r.total,
+    };
+    use RefusalKind as K;
+    match r.kind {
+        K::NothingToRename => RenameRefusal::NothingToRename(info),
+        K::NotAName => RenameRefusal::NotAName(info),
+        K::UnsupportedTarget => RenameRefusal::UnsupportedTarget(info),
+        K::UnsupportedForm => RenameRefusal::UnsupportedForm(info),
+        K::InsideMacroOrContract => RenameRefusal::InsideMacroOrContract(info),
+        K::UnresolvedName => RenameRefusal::UnresolvedName(info),
+        K::AmbiguousTarget => RenameRefusal::AmbiguousTarget(info),
+        K::OutsideWorkspace => RenameRefusal::OutsideWorkspace(info),
+        K::IndexingIncomplete => RenameRefusal::IndexingIncomplete(info),
+        K::FilesNotAnalysed => RenameRefusal::FilesNotAnalysed(info),
+        K::SyntaxErrors => RenameRefusal::SyntaxErrors(info),
+        K::CandidateUses => RenameRefusal::CandidateUses(info),
+        K::UnresolvedSameName => RenameRefusal::UnresolvedSameName(info),
+        K::TextualMention => RenameRefusal::TextualMention(info),
+        K::IncompleteScope => RenameRefusal::IncompleteScope(info),
+        K::InvalidName => RenameRefusal::InvalidName(info),
+        K::UnchangedName => RenameRefusal::UnchangedName(info),
+        K::Collision => RenameRefusal::Collision(info),
+        K::Capture => RenameRefusal::Capture(info),
+        K::FileBackedModule => RenameRefusal::FileBackedModule(info),
+        K::LoneCarriageReturn => RenameRefusal::LoneCarriageReturn(info),
+        K::TraitMember => RenameRefusal::TraitMember(info),
+        K::VerificationFailed => RenameRefusal::VerificationFailed(info),
+    }
+}
+
+impl IdeAnalysis {
+    /// The snapshot may lag the text of an open buffer for a moment (a build in
+    /// progress skips publishing). A rename works on exact texts, so it waits for none of them to differ.
+    fn check_fresh(&self, snap: &rattle_ide::Snapshot, p: &std::path::Path) -> Result<(), RenameRefusal> {
+        let in_snapshot = snap.id_of(p).and_then(|id| snap.file(id)).map(|f| f.text.clone());
+        match (in_snapshot, self.ide.text(p)) {
+            (Some(a), Some(b)) if a == b => Ok(()),
+            _ => Err(RenameRefusal::VerificationFailed(RefusalInfo::new(
+                "Rename refused: the workspace changed while the rename was being prepared; try again.",
+            ))),
+        }
+    }
+}
+
 impl Analysis for IdeAnalysis {
     fn set_file(&mut self, uri: &Uri, text: Option<Arc<str>>) {
         if let Some(p) = path_of(uri) {
@@ -195,7 +250,7 @@ impl Analysis for IdeAnalysis {
     }
 
     fn features(&self) -> Features {
-        Features { workspace_symbols: true, call_hierarchy: true }
+        Features { workspace_symbols: true, call_hierarchy: true, rename: true }
     }
 
     fn workspace_symbols(&self, query: &str) -> Vec<WorkspaceSymbol> {
@@ -227,5 +282,40 @@ impl Analysis for IdeAnalysis {
     fn outgoing_calls(&self, item: &CallItem) -> Vec<CallEdge> {
         let Some(d) = call_item_data(item) else { return Vec::new() };
         edges(self.ide.snapshot().outgoing_calls(&d))
+    }
+
+    fn prepare_rename(&self, uri: &Uri, offset: u32) -> Result<PrepareRename, RenameRefusal> {
+        let Some(p) = path_of(uri) else {
+            return Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: the document is not a local file.")));
+        };
+        let snap = self.ide.snapshot();
+        self.check_fresh(&snap, &p)?;
+        let t = snap.prepare_rename(&p, offset).map_err(refusal)?;
+        Ok(PrepareRename { range: byte_range(t.span), placeholder: t.placeholder })
+    }
+
+    fn rename(&self, uri: &Uri, offset: u32, new_name: &str) -> Result<RenameEdits, RenameRefusal> {
+        let Some(p) = path_of(uri) else {
+            return Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: the document is not a local file.")));
+        };
+        let snap = self.ide.snapshot();
+        self.check_fresh(&snap, &p)?;
+        let plan = snap.plan_rename(&p, offset, new_name, self.ide.config()).map_err(refusal)?;
+        let mut files = Vec::with_capacity(plan.files.len());
+        for fe in &plan.files {
+            self.check_fresh(&snap, &fe.path)?;
+            let Some(uri) = path_to_uri(&fe.path) else {
+                return Err(RenameRefusal::OutsideWorkspace(RefusalInfo::new(
+                    "Rename refused: a file to edit has no URI.",
+                )));
+            };
+            let edits = fe
+                .edits
+                .iter()
+                .map(|e| TextEdit { range: byte_range(e.span), new_text: e.new_text.clone() })
+                .collect();
+            files.push(FileEdit { uri, edits });
+        }
+        Ok(RenameEdits { files })
     }
 }

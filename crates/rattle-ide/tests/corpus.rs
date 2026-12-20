@@ -134,3 +134,179 @@ fn index_upstream_tree() {
         );
     }
 }
+
+// ---- renaming ----
+
+use rattle_ide::{DefId, Refusal, RefusalKind, RenamePlan, RenamePolicy, Snapshot};
+use rattle_ide::model::DefKind;
+
+fn is_item_kind(k: DefKind) -> bool {
+    matches!(
+        k,
+        DefKind::Fn | DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::TypeAlias | DefKind::Const | DefKind::Static | DefKind::Variant | DefKind::Field | DefKind::Module
+    )
+}
+
+/// `n` distinct picks from `pool`, by a seeded generator.
+fn pick(pool: &[DefId], n: usize, rng: &mut Rng) -> Vec<DefId> {
+    let mut taken: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    while out.len() < n.min(pool.len()) {
+        let i = (rng.next() % pool.len() as u64) as usize;
+        if taken.insert(i) {
+            out.push(pool[i]);
+        }
+    }
+    out
+}
+
+type Outcome = Result<RenamePlan, Refusal>;
+
+fn run_picks(snap: &Snapshot, cfg: &Config, picks: &[DefId], policy: RenamePolicy) -> Vec<Outcome> {
+    picks
+        .iter()
+        .map(|&d| {
+            let fi = snap.file(d.file).unwrap();
+            let new = format!("{}_renamed", fi.def_name(d.idx));
+            snap.plan_rename_def_with(d, &new, cfg, policy)
+        })
+        .collect()
+}
+
+fn table(title: &str, results: &[Outcome]) -> String {
+    let allowed = results.iter().filter(|r| r.is_ok()).count();
+    let mut by: BTreeMap<RefusalKind, usize> = BTreeMap::new();
+    for r in results {
+        if let Err(e) = r {
+            *by.entry(e.kind).or_default() += 1;
+        }
+    }
+    let mut s = format!("{title}: {} definitions, allowed {allowed}, refused {}\n", results.len(), results.len() - allowed);
+    for (k, n) in &by {
+        s.push_str(&format!("  {:<24}{n:>5}\n", format!("{k:?}")));
+    }
+    s
+}
+
+/// Applies a plan in memory, indexes the touched files again and checks, for those files only:
+/// (a) no new syntax errors, (b) every reference that resolved to the definition still does, and
+/// (c) the counts of Exact, Candidate and Unresolved references are unchanged.
+fn check_plan(before: &Snapshot, cfg: &Config, plan: &RenamePlan) {
+    let after = before.apply_plan(plan, cfg).unwrap_or_else(|r| panic!("apply failed: {}", r.message()));
+    let count = |snap: &Snapshot, f: FileId| -> (usize, usize, usize, usize) {
+        let fr = snap.file_res(f).unwrap();
+        let (mut e, mut c, mut u) = (0, 0, 0);
+        for r in &fr.res {
+            match r.confidence() {
+                Some(rattle_ide::Confidence::Exact) => e += 1,
+                Some(rattle_ide::Confidence::Candidate) => c += 1,
+                Some(rattle_ide::Confidence::Unresolved) => u += 1,
+                None => {}
+            }
+        }
+        (snap.file(f).unwrap().errors.len(), e, c, u)
+    };
+    let new_def = plan.def;
+    assert_eq!(after.file(new_def.file).unwrap().def_name(new_def.idx), plan.new_name);
+    for fe in &plan.files {
+        let f = before.id_of(&fe.path).unwrap();
+        assert_eq!(count(before, f), count(&after, f), "counts changed in {}", fe.path.display());
+        let (was, now) = (before.file_res(f).unwrap(), after.file_res(f).unwrap());
+        for (ri, r) in was.res.iter().enumerate() {
+            if r.exact_defs().contains(&plan.def) {
+                assert_eq!(now.res[ri].exact_defs(), &[new_def], "{} ref #{ri}", fe.path.display());
+            }
+        }
+    }
+}
+
+#[test]
+fn rename_upstream_sample() {
+    let Ok(corpus) = std::env::var("RATTLE_CORPUS") else {
+        eprintln!("RATTLE_CORPUS is not set; skipping");
+        return;
+    };
+    let root = PathBuf::from(corpus).join("rattle");
+    if !root.is_dir() {
+        eprintln!("{} is not a directory; skipping", root.display());
+        return;
+    }
+    let ide = Ide::new(Config::default());
+    ide.scan_blocking(&[root.clone()]);
+    let snap = ide.snapshot();
+    let cfg = ide.config().clone();
+    let mut locals: Vec<DefId> = Vec::new();
+    let mut items: Vec<DefId> = Vec::new();
+    for (i, f) in snap.files.iter().enumerate() {
+        let Some(fi) = f else { continue };
+        for (di, d) in fi.defs.iter().enumerate() {
+            if d.name.is_empty() {
+                continue;
+            }
+            let id = DefId { file: FileId(i as u32), idx: di as u32 };
+            if d.kind.is_local() {
+                locals.push(id);
+            } else if is_item_kind(d.kind) && !d.has(rattle_ide::model::flags::FILE_ROOT) {
+                items.push(id);
+            }
+        }
+    }
+    println!("\n== rename sample: {} local definitions and {} item definitions in the tree ==", locals.len(), items.len());
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let local_picks = pick(&locals, 100, &mut rng);
+    let item_picks = pick(&items, 200, &mut rng);
+    let t = Instant::now();
+    let local_res = run_picks(&snap, &cfg, &local_picks, RenamePolicy::default());
+    println!("planning 100 locals: {:.2?}", t.elapsed());
+    let t = Instant::now();
+    let item_res = run_picks(&snap, &cfg, &item_picks, RenamePolicy::default());
+    println!("planning 200 items: {:.2?}", t.elapsed());
+    print!("{}", table("locals", &local_res));
+    print!("{}", table("items", &item_res));
+    let all: Vec<&Outcome> = local_res.iter().chain(item_res.iter()).collect();
+    println!("total: 300 definitions, allowed {}, refused {}", all.iter().filter(|r| r.is_ok()).count(), all.iter().filter(|r| r.is_err()).count());
+    // A refusal names a cause and at most three places, and a plan is sorted and not overlapping.
+    for r in &all {
+        match r {
+            Err(e) => {
+                assert!(e.message().starts_with("Rename refused: "));
+                assert!(e.sites.len() <= rattle_ide::EXAMPLE_CAP);
+            }
+            Ok(p) => {
+                for fe in &p.files {
+                    assert!(fe.edits.windows(2).all(|w| w[0].span.end <= w[1].span.start));
+                    assert!(snap.layout.roots.iter().any(|r| fe.path.starts_with(r)));
+                }
+            }
+        }
+    }
+    // The same items when only crates that can see the definition count. Informational: it shows how much
+    // of the refusal comes from reaching across the whole workspace.
+    let t = Instant::now();
+    let scoped = RenamePolicy { workspace_wide: false };
+    let item_scoped = run_picks(&snap, &cfg, &item_picks, scoped);
+    println!("planning 200 items, scoped to crates that see the definition: {:.2?}", t.elapsed());
+    print!("{}", table("items (scoped, informational)", &item_scoped));
+    println!("allowed items (scoped), first 8:");
+    for (d, r) in item_picks.iter().zip(&item_scoped).filter(|(_, r)| r.is_ok()).take(8) {
+        let (fi, p) = (snap.file(d.file).unwrap(), r.as_ref().unwrap());
+        let n: usize = p.files.iter().map(|f| f.edits.len()).sum();
+        println!("  {:?} `{}` in {}: {n} edits in {} files", fi.defs[d.idx as usize].kind, fi.def_name(d.idx), snap.path(d.file).unwrap().strip_prefix(&root).unwrap().display(), p.files.len());
+    }
+    // The properties on 10 allowed locals and 10 allowed items.
+    let mut checked_local = 0;
+    for r in local_res.iter().flatten() {
+        if checked_local < 10 {
+            check_plan(&snap, &cfg, r);
+            checked_local += 1;
+        }
+    }
+    let mut checked_item = 0;
+    for r in item_res.iter().chain(item_scoped.iter()).flatten() {
+        if checked_item < 10 {
+            check_plan(&snap, &cfg, r);
+            checked_item += 1;
+        }
+    }
+    println!("properties (a)-(c) checked on {checked_local} locals and {checked_item} items (items from the scoped run when the default run allowed fewer than 10)");
+}

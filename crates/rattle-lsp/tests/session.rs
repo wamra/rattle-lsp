@@ -10,7 +10,8 @@ use std::time::Duration;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::Uri;
 use rattle_lsp::analysis::{
-    Analysis, ByteRange, Diag, HoverInfo, Location, Severity, Symbol, SymbolKind,
+    Analysis, ByteRange, Diag, FileEdit, Features, HoverInfo, Location, PrepareRename, RefusalInfo,
+    RefusalSite, RenameEdits, RenameRefusal, Severity, Symbol, SymbolKind, TextEdit,
 };
 use rattle_lsp::{run, ServerError};
 use serde_json::{json, Value};
@@ -717,4 +718,288 @@ fn optional_methods_are_not_routed_unless_advertised() {
         -32601
     );
     c.shutdown().unwrap();
+}
+
+// ---- rename ----
+
+/// A fake that renames every whole-word occurrence in the file (and `ext` in the file that is not open).
+/// Renaming to `taken` is refused with a collision that names a place.
+#[derive(Default)]
+struct RenameFake {
+    files: HashMap<Uri, Arc<str>>,
+}
+
+impl Analysis for RenameFake {
+    fn set_file(&mut self, uri: &Uri, text: Option<Arc<str>>) {
+        match text {
+            Some(t) => self.files.insert(uri.clone(), t),
+            None => self.files.remove(uri),
+        };
+    }
+    fn diagnostics(&self, _uri: &Uri) -> Vec<Diag> {
+        vec![]
+    }
+    fn document_symbols(&self, _uri: &Uri) -> Vec<Symbol> {
+        vec![]
+    }
+    fn definition(&self, _uri: &Uri, _offset: u32) -> Vec<Location> {
+        vec![]
+    }
+    fn references(&self, _uri: &Uri, _offset: u32, _include_decl: bool) -> Vec<Location> {
+        vec![]
+    }
+    fn hover(&self, _uri: &Uri, _offset: u32) -> Option<HoverInfo> {
+        None
+    }
+    fn text(&self, uri: &Uri) -> Option<Arc<str>> {
+        (uri.as_str() == OTHER).then(|| Arc::from(OTHER_TEXT))
+    }
+    fn features(&self) -> Features {
+        Features { rename: true, ..Features::default() }
+    }
+    fn prepare_rename(&self, uri: &Uri, offset: u32) -> Result<PrepareRename, RenameRefusal> {
+        let t = self.files.get(uri).ok_or(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: unknown file.")))?;
+        match word_at(t, offset) {
+            Some((s, w)) if w != "fn" => Ok(PrepareRename { range: rng(s, w.len()), placeholder: w.to_owned() }),
+            Some((_, w)) => Err(RenameRefusal::NotAName(RefusalInfo::new(format!("Rename refused: `{w}` is a keyword.")))),
+            None => Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: there is no name at this position."))),
+        }
+    }
+    fn rename(&self, uri: &Uri, offset: u32, new_name: &str) -> Result<RenameEdits, RenameRefusal> {
+        let t = self.files.get(uri).ok_or(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: unknown file.")))?;
+        let Some((_, w)) = word_at(t, offset) else {
+            return Err(RenameRefusal::NothingToRename(RefusalInfo::new("Rename refused: there is no name at this position.")));
+        };
+        if new_name == "taken" {
+            let site = RefusalSite { uri: uri.clone(), range: rng(0, 1), line: 1, shown: "a.rt:1".into() };
+            return Err(RenameRefusal::Collision(RefusalInfo {
+                message: "Rename refused: `taken` is already defined in the same scope (e.g. a.rt:1).".into(),
+                sites: vec![site],
+                total: 1,
+            }));
+        }
+        let edits_in = |text: &str| -> Vec<TextEdit> {
+            words(text)
+                .into_iter()
+                .filter(|(_, x)| *x == w)
+                .map(|(s, x)| TextEdit { range: rng(s, x.len()), new_text: new_name.to_owned() })
+                .collect()
+        };
+        let mut files = vec![FileEdit { uri: uri.clone(), edits: edits_in(t) }];
+        if w == "ext" {
+            files.push(FileEdit { uri: self::uri(OTHER), edits: edits_in(OTHER_TEXT) });
+        }
+        Ok(RenameEdits { files })
+    }
+}
+
+fn rename_params(documents_changes: bool) -> Value {
+    let mut p = init_params(None);
+    if documents_changes {
+        p["capabilities"]["workspace"] = json!({"workspaceEdit": {"documentChanges": true}});
+    }
+    p
+}
+
+#[test]
+fn rename_is_advertised_only_when_the_analysis_has_it() {
+    let mut c = Client::start();
+    let r = c.initialize(init_params(None));
+    assert!(r["capabilities"].get("renameProvider").is_none());
+    assert_eq!(
+        c.err_code("textDocument/rename", json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 0}, "newName": "x"})),
+        -32601
+    );
+    c.shutdown().unwrap();
+    let mut c = Client::start_boxed(Box::new(RenameFake::default()));
+    let r = c.initialize(init_params(None));
+    assert_eq!(r["capabilities"]["renameProvider"], json!({"prepareProvider": true}));
+    c.shutdown().unwrap();
+}
+
+#[test]
+fn prepare_rename_returns_the_range_and_placeholder_and_refusals_are_errors() {
+    let mut c = Client::start_boxed(Box::new(RenameFake::default()));
+    c.initialize(init_params(None));
+    // é is one UTF-16 unit and two bytes: `foo` is at column 3.
+    c.open(A, "é foo(foo)\n\nfn x\n", 1);
+    let _ = c.diagnostics(A);
+    let pos = |l: u32, ch: u32| json!({"textDocument": {"uri": A}, "position": {"line": l, "character": ch}});
+    let r = c.ok("textDocument/prepareRename", pos(0, 4));
+    assert_eq!(r["placeholder"], "foo");
+    assert_eq!(r["range"], json!({"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 5}}));
+    // A refusal is a request failure with the sentence as its message.
+    let resp = c.request("textDocument/prepareRename", pos(2, 1));
+    let e = resp.error.unwrap();
+    assert_eq!(e.code, -32803);
+    assert_eq!(e.message, "Rename refused: `fn` is a keyword.");
+    let resp = c.request("textDocument/prepareRename", pos(1, 0));
+    assert!(resp.error.unwrap().message.contains("no name"));
+    // A document that is not open.
+    let resp = c.request(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": "file:///never.rt"}, "position": {"line": 0, "character": 0}}),
+    );
+    let e = resp.error.unwrap();
+    assert_eq!(e.code, -32803);
+    assert!(e.message.starts_with("Rename refused:"), "{}", e.message);
+    c.shutdown().unwrap();
+}
+
+#[test]
+fn rename_returns_changes_or_versioned_document_changes() {
+    for versioned in [false, true] {
+        let mut c = Client::start_boxed(Box::new(RenameFake::default()));
+        c.initialize(rename_params(versioned));
+        c.open(A, "é ext(ext)\n", 7);
+        let _ = c.diagnostics(A);
+        let params = json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 3}, "newName": "other"});
+        let r = c.ok("textDocument/rename", params);
+        let first = json!({"range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 5}}, "newText": "other"});
+        let second = json!({"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 9}}, "newText": "other"});
+        let in_other = json!({"range": {"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 6}}, "newText": "other"});
+        if versioned {
+            assert!(r.get("changes").is_none());
+            let docs = r["documentChanges"].as_array().unwrap();
+            assert_eq!(docs.len(), 2, "{r}");
+            assert_eq!(docs[0]["textDocument"], json!({"uri": A, "version": 7}));
+            assert_eq!(docs[0]["edits"], json!([first, second]));
+            // The file that is not open has no version.
+            assert_eq!(docs[1]["textDocument"], json!({"uri": OTHER, "version": null}));
+            assert_eq!(docs[1]["edits"], json!([in_other]));
+        } else {
+            assert!(r.get("documentChanges").is_none());
+            assert_eq!(r["changes"][A], json!([first, second]));
+            assert_eq!(r["changes"][OTHER], json!([in_other]));
+        }
+        c.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn a_refused_rename_is_an_error_with_the_message_and_no_edit() {
+    let mut c = Client::start_boxed(Box::new(RenameFake::default()));
+    c.initialize(rename_params(true));
+    c.open(A, "foo(foo)\n\n", 1);
+    let _ = c.diagnostics(A);
+    let resp = c.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": A}, "position": {"line": 0, "character": 1}, "newName": "taken"}),
+    );
+    assert!(resp.result.is_none());
+    let e = resp.error.unwrap();
+    assert_eq!(e.code, -32803);
+    assert_eq!(e.message, "Rename refused: `taken` is already defined in the same scope (e.g. a.rt:1).");
+    let resp = c.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": A}, "position": {"line": 1, "character": 0}, "newName": "x"}),
+    );
+    assert!(resp.error.unwrap().message.contains("no name"));
+    // Bad params.
+    assert_eq!(c.err_code("textDocument/rename", json!({"textDocument": {"uri": A}})), -32602);
+    c.shutdown().unwrap();
+}
+
+mod rename_over_the_workspace {
+    use super::*;
+    use rattle_lsp::paths::path_to_uri;
+    use rattle_lsp::IdeAnalysis;
+
+    const LIB: &str = "pub fn double(x: u32) -> u32 {\n    x + x\n}\n";
+    const MAIN: &str = "use base::double;\n\nfn main() -> u32 {\n    let value = double(2);\n    value\n}\n";
+
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write(root: &std::path::Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn pos(text: &str, needle: &str) -> Value {
+        let off = text.find(needle).unwrap();
+        let line = text[..off].matches('\n').count();
+        let col = off - text[..off].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        json!({"line": line, "character": col})
+    }
+
+    #[test]
+    fn rename_and_refusal_through_the_real_analysis() {
+        let root = std::env::temp_dir().join(format!("rattle-lsp-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _cleanup = Temp(root.clone());
+        write(&root, "MODULE.bazel", "module(name = \"w\")\n");
+        write(&root, "lib/base/BUILD.bazel", "rattle_library(name = \"base\")\n");
+        write(&root, "lib/base/src/lib.rt", LIB);
+        write(&root, "app/BUILD.bazel", "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n");
+        write(&root, "app/src/main.rt", MAIN);
+        let uri_of = |rel: &str| path_to_uri(&root.join(rel)).unwrap().as_str().to_owned();
+
+        let analysis = IdeAnalysis::new();
+        let ide = analysis.ide().clone();
+        let mut c = Client::start_boxed(Box::new(analysis));
+        let mut params = rename_params(true);
+        params["workspaceFolders"] = json!([{"uri": uri_of(""), "name": "w"}]);
+        let r = c.initialize(params);
+        assert_eq!(r["capabilities"]["renameProvider"], json!({"prepareProvider": true}));
+        assert!(ide.wait_until_complete(Duration::from_secs(30)));
+        let (main_uri, lib_uri) = (uri_of("app/src/main.rt"), uri_of("lib/base/src/lib.rt"));
+        c.open(&main_uri, MAIN, 3);
+        let _ = c.diagnostics(&main_uri);
+
+        // The name at a use, then the item renamed from there: the definition is in a file that is not open.
+        let p = c.ok("textDocument/prepareRename", json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "double(2)")}));
+        assert_eq!(p["placeholder"], "double");
+        let r = c.ok(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "double(2)"), "newName": "twice"}),
+        );
+        let docs = r["documentChanges"].as_array().unwrap();
+        assert_eq!(docs.len(), 2, "{r}");
+        let main_edit = docs.iter().find(|d| d["textDocument"]["uri"] == main_uri).unwrap();
+        assert_eq!(main_edit["textDocument"]["version"], 3);
+        assert_eq!(main_edit["edits"].as_array().unwrap().len(), 2);
+        let lib_edit = docs.iter().find(|d| d["textDocument"]["uri"] == lib_uri).unwrap();
+        assert_eq!(lib_edit["textDocument"]["version"], Value::Null);
+        assert_eq!(lib_edit["edits"][0]["range"]["start"], json!({"line": 0, "character": 7}));
+        assert_eq!(lib_edit["edits"][0]["newText"], "twice");
+
+        // The parameter, with the plain `changes` shape for a client that wants it.
+        let mut c2 = {
+            let analysis = IdeAnalysis::new();
+            let ide = analysis.ide().clone();
+            let mut c2 = Client::start_boxed(Box::new(analysis));
+            let mut params = rename_params(false);
+            params["workspaceFolders"] = json!([{"uri": uri_of(""), "name": "w"}]);
+            c2.initialize(params);
+            assert!(ide.wait_until_complete(Duration::from_secs(30)));
+            c2
+        };
+        c2.open(&lib_uri, LIB, 1);
+        let _ = c2.diagnostics(&lib_uri);
+        let r = c2.ok(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": lib_uri}, "position": pos(LIB, "x: u32"), "newName": "n"}),
+        );
+        assert!(r.get("documentChanges").is_none());
+        assert_eq!(r["changes"][&lib_uri].as_array().unwrap().len(), 3);
+        c2.shutdown().unwrap();
+
+        // A refusal: a keyword as the new name, and a name that is not a name.
+        let resp = c.request(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "double(2)"), "newName": "fn"}),
+        );
+        let e = resp.error.unwrap();
+        assert_eq!(e.code, -32803);
+        assert!(e.message.starts_with("Rename refused: `fn` is a keyword"), "{}", e.message);
+        let resp = c.request("textDocument/prepareRename", json!({"textDocument": {"uri": main_uri}, "position": pos(MAIN, "fn main")}));
+        assert!(resp.error.unwrap().message.starts_with("Rename refused: `fn` is a keyword"));
+        c.shutdown().unwrap();
+    }
 }

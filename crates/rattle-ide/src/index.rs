@@ -400,6 +400,13 @@ impl<'a> Builder<'a> {
             _ => {}
         }
         self.fix_signature(n, defs_before, range);
+        if n.children().any(|a| a.kind() == ATTR && child_of(&a, PATH).is_some_and(|p| p.text().to_string().trim() == "derive")) {
+            if let Some(d) = self.out.defs.get_mut(defs_before) {
+                if d.range == range && !d.kind.is_local() {
+                    d.flags |= flags::HAS_DERIVE;
+                }
+            }
+        }
         self.in_member = saved_member;
         self.labels = saved_labels;
         match saved_locals {
