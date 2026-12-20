@@ -1,10 +1,11 @@
 # Runs on the Windows VM. Starts the real Claude Code (claude.exe) with the
 # staged plugin and asks for one LSP hover, to show that Claude Code starts the
 # plugin's language server. The model is the host's Ollama.
-# Usage: win-claude.ps1 PLUGIN_DIR LABEL [CLAUDE_EXE] [PROMPT]
+# Usage: win-claude.ps1 PLUGIN_DIR LABEL [CLAUDE_EXE] [MODEL] [PROMPT]
 param([Parameter(Mandatory = $true)][string]$Plugin, [Parameter(Mandatory = $true)][string]$Label,
       [string]$ClaudeExe = 'C:\ct\winkit\claude.exe',
-      [string]$Prompt = 'Call the LSP tool once with operation hover, filePath app/src/main.rt, line 10, character 5. Then print the raw result.')
+      [string]$Model = 'qwen3-4b-ct32k',
+      [string]$Prompt = 'Use the LSP tool (if it is not in your tool list, first call ToolSearch with query select:LSP). Call LSP once with operation hover, filePath app/src/main.rt, line 10, character 5. Then print the raw result and stop.')
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $ClaudeExe)) { Write-Output "SKIPPED: $ClaudeExe not found"; exit 77 }
 $pluginDir = (Resolve-Path $Plugin).Path
@@ -21,8 +22,10 @@ $env:ANTHROPIC_BASE_URL = 'http://172.16.215.1:11434'; $env:ANTHROPIC_AUTH_TOKEN
 $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'; $env:DISABLE_AUTOUPDATER = '1'; $env:DISABLE_TELEMETRY = '1'
 $env:CLAUDE_CODE_GIT_BASH_PATH = 'C:\Program Files\Git\bin\bash.exe'
 $dbg = Join-Path $work 'debug.log'; $out = Join-Path $work 'out.txt'; $err = Join-Path $work 'err.txt'
-$argl = @('-p', '--model', 'qwen3-4b-ct32k', '--plugin-dir', $pluginDir, '--allowedTools', 'LSP', '--max-turns', '4', '--debug-file', $dbg, '--output-format', 'text', $Prompt)
-$p = Start-Process -FilePath $ClaudeExe -ArgumentList $argl -WorkingDirectory $ws -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+$argl = @('-p', '--model', $Model, '--plugin-dir', $pluginDir, '--allowedTools', 'LSP', '--max-turns', '6', '--debug-file', $dbg, '--output-format', 'text')
+# The prompt goes in on standard input: Start-Process does not quote arguments that hold spaces.
+$pin = Join-Path $work 'prompt.txt'; Set-Content -Path $pin -Value $Prompt -Encoding utf8
+$p = Start-Process -FilePath $ClaudeExe -ArgumentList $argl -WorkingDirectory $ws -NoNewWindow -PassThru -RedirectStandardInput $pin -RedirectStandardOutput $out -RedirectStandardError $err
 $seen = @{}
 $deadline = (Get-Date).AddSeconds(240)
 while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
@@ -40,7 +43,7 @@ Write-Output "== [$Label] claude: $(& $ClaudeExe --version)"
 Write-Output "== [$Label] command: claude.exe $($argl -join ' ')"
 Write-Output "== [$Label] process chains seen:"; $seen.Values | Sort-Object -Unique | % { Write-Output "  $_" }
 Write-Output "== [$Label] debug log (lsp / plugin / spawn lines):"
-if (Test-Path $dbg) { Select-String -Path $dbg -Pattern 'lsp|rattle|spawn|ENOENT|plugin' -CaseSensitive:$false | % { $_.Line } | Select-Object -First 60 | % { Write-Output "  $_" } }
+if (Test-Path $dbg) { Select-String -Path $dbg -Pattern 'LSP|rattle|spawn|ENOENT' -CaseSensitive:$true | % { $_.Line } | Select-Object -Last 45 | % { Write-Output "  $_" } }
 Write-Output "== [$Label] session output:"; if (Test-Path $out) { Get-Content $out -TotalCount 40 | % { Write-Output "  $_" } }
 if ((Get-Item $err).Length -gt 0) { Write-Output "== [$Label] stderr:"; Get-Content $err -TotalCount 15 | % { Write-Output "  $_" } }
 Get-Process -Name 'rattle-lsp*' -ErrorAction SilentlyContinue | Stop-Process -Force
