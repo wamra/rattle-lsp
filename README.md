@@ -14,10 +14,10 @@ As a Claude Code plugin:
 
 The plugin starts `bin/rattle-lsp serve` for `.rt` files and ships the six
 binaries (macOS, Linux, Windows; amd64 and arm64). `bin/rattle-lsp` is a `sh`
-script that runs the binary for the OS and CPU. On Windows, where a process
-started without a shell does not run a `sh` script, `bin/rattle-lsp.exe` sits
-next to it: Windows adds `.exe` to the name `bin/rattle-lsp`, and that program
-starts `rattle-lsp-windows-arm64.exe` on an ARM64 machine and
+script that runs the binary for the OS and CPU. On Windows
+`bin/rattle-lsp.exe` sits next to it, so the start does not depend on a `sh`
+being installed: Windows adds `.exe` to the name `bin/rattle-lsp`, and that
+program starts `rattle-lsp-windows-arm64.exe` on an ARM64 machine and
 `rattle-lsp-windows-amd64.exe` otherwise (see [Windows](#windows)). To build
 from source see [Build](#build).
 
@@ -144,18 +144,21 @@ test checked its properties (a) to (c) on 10 locals and 10 items.
 | macOS amd64 | `--version` under Rosetta |
 | Windows arm64 (Windows 11 on ARM, local VM) | `--version` and an initialize / shutdown handshake; the end-to-end suite `scripts/ci/win-e2e.ps1` on the arm64 binary (40 checks: a server session over stdio on a copy of `examples/sample` in a directory whose name has a space and a non-ASCII letter, with editor-style and plain `file:` URIs, a CRLF file and a non-ASCII comment; `check`, `rename` dry run and `--apply`, a refusal, paths with backslashes, forward slashes and a lower-case drive letter) |
 | Windows amd64 (same VM, under emulation) | the same handshake and the same 40 checks on the amd64 binary |
+| Claude Code on Windows (2.1.353, same VM, Git for Windows installed) | `scripts/ci/win-claude.ps1`, run by hand, not part of `ci-local.sh`: a headless session with the plugin directory and a local model called the LSP tool once (hover on `clamp` in `examples/sample`). The debug log shows the server loaded from the plugin, started and initialized, and the hover came back with the contract. With `bin/rattle-lsp.exe`: initialize 54 ms, tool call 82 ms. With `bin/rattle-lsp.exe` removed the server also started and answered the same hover: tool call 903 ms. One run each |
 | Windows plugin entry point | `bin/rattle-lsp` started by Node `child_process.spawn` without a shell (`scripts/ci/win-plugin.ps1`): `--version`, the exit code of the binary, a handshake, which binary ran (arm64 on the ARM64 VM), shutdown and exit, no server process left after the launcher is killed; the 40 checks again through `bin/rattle-lsp.exe`; `bin/rattle-lsp` under Git Bash |
 
 Not tested: Windows on a physical x64 machine (the amd64 binary was run only
-under emulation on the ARM64 VM), and the plugin started by Claude Code itself
-on Windows (the VM has no `claude` command; the start was tested with Node
-`child_process.spawn`).
+under emulation on the ARM64 VM), and Claude Code on a Windows machine
+without Git for Windows.
 
 ### Windows
 
 Claude Code runs the `command` of `.lsp.json`, `${CLAUDE_PLUGIN_ROOT}/bin/rattle-lsp`,
 as a process. The Claude Code documentation says nothing about how Windows
-resolves that name. On the test VM, Node `child_process.spawn` (no shell) of
+resolves that name. Claude Code 2.1.353 on the test VM started the server both
+with and without `bin/rattle-lsp.exe` (see the table above), so the launcher
+is not required there; it makes the start faster and independent of a `sh`.
+On the same VM, Node `child_process.spawn` (no shell) of
 the path without an extension: fails with `ENOENT` when only the `sh` script is
 there, fails the same way when a `.cmd` file is added, and runs
 `rattle-lsp.exe` when one is there. The Windows API `CreateProcess` (and .NET
