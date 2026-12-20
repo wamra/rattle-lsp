@@ -1,3 +1,8 @@
+// Adapted from rattle/compiler/syntax/src/parser/item_text.rt and the scans of
+// rattle/compiler/syntax/specs/ItemText.antt of https://github.com/anthropics/rattle
+// (Copyright 2026 Anthropic PBC, Apache-2.0). Modified: translated from Rattle
+// to Rust and rewritten to work on a window of source text.
+
 //! Where a function body and an item in a body end, as the compiler's own scans
 //! read them (`specs/Tokens.antt`, `specs/ItemText.antt`).
 //!

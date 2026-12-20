@@ -1,7 +1,43 @@
 rattle-lsp
-Copyright (c) 2026 wamra. Licensed under the MIT License (see LICENSE).
+Copyright 2026 wamra
 
-The Rattle parser in this repository is an independent implementation, written
-against the grammar specification and the tests of
-https://github.com/anthropics/rattle (Apache-2.0, Copyright 2026 Anthropic
-PBC). No source files of that repository are redistributed here.
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Rattle
+------
+The parser follows the grammar specification of https://github.com/anthropics/rattle
+(Apache-2.0, Copyright 2026 Anthropic PBC): the `.antt` specifications under
+rattle/compiler/syntax/specs (Tokens, Characters, Grammar, Operators, Hints,
+Lookahead, ItemText, AnttText).
+
+The following routines are ports or adaptations of upstream logic, translated
+from Rattle to Rust and modified. Each file says so in a header comment.
+
+  crates/rattle-syntax/src/parser/macro_text.rs
+      from rattle/compiler/syntax/expand/src/antt_text.rt
+  crates/rattle-syntax/src/parser/extent.rs
+      from rattle/compiler/syntax/src/parser/item_text.rt and
+      rattle/compiler/syntax/specs/ItemText.antt
+  crates/rattle-syntax/src/parser/trees.rs (the function `antt_end`)
+      from rattle/compiler/syntax/src/antt_text.rt and
+      rattle/compiler/syntax/specs/AnttText.antt
+  crates/rattle-syntax/src/lexer.rs (the table in `keyword_kind`)
+      from rattle/compiler/syntax/src/keyword.rt
+
+The other source files of this repository are not copies of upstream files.
+The names of rules in crates/rattle-ide/src/bazel.rs (rattle_library,
+rattle_binary and others) are those the upstream build files define.
+
+Test inputs of the upstream repository are not redistributed here. The corpus
+tests read a clone of it that scripts/fetch-corpus.sh fetches.
+
+Notice of the upstream repository (its top-level NOTICE file)
+-------------------------------------------------------------
+Rattle
+Copyright 2026 Anthropic PBC
+
+This product includes software developed at Anthropic PBC.
+
+The upstream NOTICE also points to third-party notices for other parts of that
+repository (rattle/NOTICE, antt/, x86-model/). None of that code is part of
+this repository.

@@ -1,3 +1,8 @@
+// `antt_end` is adapted from rattle/compiler/syntax/specs/AnttText.antt and
+// rattle/compiler/syntax/src/antt_text.rt of https://github.com/anthropics/rattle
+// (Copyright 2026 Anthropic PBC, Apache-2.0). Modified: translated from Rattle
+// to Rust. The rest of this file follows the grammar specifications.
+
 //! Token trees, attributes, contract clauses and AnTT text.
 
 use super::macro_text::Finder;

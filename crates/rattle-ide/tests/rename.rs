@@ -1145,3 +1145,49 @@ fn methods_and_assoc_items_collide_with_other_impls_of_the_type() {
     let p = plan(&w, &ide, "lib/base/src/lib.rt", "make", 0, "create");
     assert!(p.is_ok());
 }
+
+/// A symbolic link makes one physical file visible under two paths, in two
+/// crates. Without a check, a rename from either path misses the uses that
+/// go through the other one (and verification passes on the stale copy).
+#[cfg(unix)]
+#[test]
+fn symlinked_file_in_two_crates_is_refused_from_either_path() {
+    let w = Ws::new("symlink");
+    w.file("lib/base/BUILD.bazel", "rattle_library(name = \"base\")\n");
+    w.file(
+        "lib/base/src/lib.rt",
+        "pub mod shapes;\n\npub fn use_it() -> u32 { shapes::helper() }\n",
+    );
+    w.file(
+        "lib/base/src/shapes.rt",
+        "pub fn helper() -> u32 { 1 }\n\npub fn again() -> u32 { helper() }\n",
+    );
+    w.file(
+        "app/BUILD.bazel",
+        "rattle_binary(name = \"app\", deps = [\"//lib/base\"])\n",
+    );
+    w.file(
+        "app/src/main.rt",
+        "mod util;\n\nfn main() -> u32 { util::helper() }\n",
+    );
+    std::os::unix::fs::symlink("../../lib/base/src/shapes.rt", w.path("app/src/util.rt")).unwrap();
+    let ide = w.ide();
+    for rel in ["lib/base/src/shapes.rt", "app/src/util.rt"] {
+        let r = refused(&w, &ide, rel, "helper", 0, "assist");
+        assert_eq!(r.kind, RefusalKind::AliasedFile, "{}", r.message());
+        assert!(r.message().starts_with("Rename refused:"));
+        assert!(
+            r.message().contains("more than one path"),
+            "{}",
+            r.message()
+        );
+    }
+    // A local variable lives in one text: still renamed, one path.
+    w.file(
+        "lib/base/src/shapes.rt",
+        "pub fn helper() -> u32 { let a = 1; a }\n",
+    );
+    let ide = w.ide();
+    let p = plan(&w, &ide, "lib/base/src/shapes.rt", "a = 1", 0, "b").unwrap();
+    assert_eq!(p.files.len(), 1);
+}

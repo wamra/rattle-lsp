@@ -1,0 +1,15 @@
+pub mod shapes;
+
+/// Limits `x` to the range `lo..=hi`.
+pub fn clamp(x: u32, lo: u32, hi: u32) -> u32
+    requires { lo <= hi }
+    ensures { lo <= result && result <= hi }
+{
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}

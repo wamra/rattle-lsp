@@ -3,6 +3,7 @@
 //! [`analysis::Analysis`] trait.
 
 pub mod analysis;
+pub mod cli;
 pub mod documents;
 pub mod ide;
 pub mod line_index;

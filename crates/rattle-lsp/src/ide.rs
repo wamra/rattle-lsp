@@ -186,6 +186,7 @@ fn refusal(r: Refusal) -> RenameRefusal {
         K::FileBackedModule => RenameRefusal::FileBackedModule(info),
         K::LoneCarriageReturn => RenameRefusal::LoneCarriageReturn(info),
         K::TraitMember => RenameRefusal::TraitMember(info),
+        K::AliasedFile => RenameRefusal::AliasedFile(info),
         K::VerificationFailed => RenameRefusal::VerificationFailed(info),
     }
 }

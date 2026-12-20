@@ -1,3 +1,8 @@
+// The keyword table of `keyword_kind` is adapted from
+// rattle/compiler/syntax/src/keyword.rt of https://github.com/anthropics/rattle
+// (Copyright 2026 Anthropic PBC, Apache-2.0). Modified: translated from Rattle
+// to Rust. The rest of this file follows specs/Tokens.antt.
+
 //! The lexer. It follows `rattle/compiler/syntax/specs/Tokens.antt`.
 //!
 //! It is lossless (the texts of all tokens, trivia included, concatenate to the

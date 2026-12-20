@@ -1,5 +1,10 @@
+// Adapted from rattle/compiler/syntax/expand/src/antt_text.rt of
+// https://github.com/anthropics/rattle (Copyright 2026 Anthropic PBC,
+// Apache-2.0). Modified: the scan was translated from Rattle to Rust and
+// works on this crate's token kinds.
+
 //! Finds the AnTT text among the tokens of a macro's rules or arguments, as the
-//! expander does (`compiler/syntax/expand/src/antt_text.rs`), so that characters
+//! expander does (`compiler/syntax/expand/src/antt_text.rt`), so that characters
 //! of AnTT such as `≡` or `λ` are not taken for text that is no token.
 
 use crate::syntax_kind::SyntaxKind::{self, *};

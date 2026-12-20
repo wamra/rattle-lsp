@@ -259,6 +259,8 @@ pub enum RefusalKind {
     LoneCarriageReturn,
     /// The item takes part in a trait, so the impls would have to change with it.
     TraitMember,
+    /// A file to edit is also indexed under another path (a symbolic link).
+    AliasedFile,
     /// The edited text does not index as expected.
     VerificationFailed,
 }
@@ -674,6 +676,9 @@ impl Snapshot {
         cfg: &Config,
     ) -> Result<RenamePlan, Refusal> {
         let prep = self.prepare_def(def)?;
+        if !prep.local {
+            self.check_aliases(&prep)?;
+        }
         let new = self.check_new_name(&prep, new_name)?;
         if !prep.local {
             self.check_unparsed(&new, true)?;
@@ -681,6 +686,44 @@ impl Snapshot {
         let plan = self.build_edits(&prep, &new)?;
         self.verify(&prep, &plan, cfg)?;
         Ok(plan)
+    }
+
+    /// Refuses when a file to edit is also indexed under another path (a symbolic
+    /// link): the other path has its own definitions, so uses seen through it are
+    /// not tied to this one and the same file would be edited twice.
+    fn check_aliases(&self, prep: &Prep) -> Result<(), Refusal> {
+        if self.layout.symlinks.is_empty() {
+            return Ok(());
+        }
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut groups: HashMap<PathBuf, Vec<FileId>> = HashMap::new();
+        for (i, p) in self.table.paths.iter().enumerate() {
+            let id = FileId(i as u32);
+            if self.file(id).is_some() {
+                groups.entry(canon(p)).or_default().push(id);
+            }
+        }
+        let mut sites: Vec<RawSite> = Vec::new();
+        for &f in &prep.files {
+            let Some(p) = self.path(f) else { continue };
+            if let Some(g) = groups.get(&canon(p)) {
+                if g.len() > 1 {
+                    sites.extend(
+                        g.iter()
+                            .filter_map(|&o| self.path(o))
+                            .map(|q| (q.to_path_buf(), Span::default(), Some(0))),
+                    );
+                }
+            }
+        }
+        if sites.is_empty() {
+            return Ok(());
+        }
+        Err(self.refusal(
+            RefusalKind::AliasedFile,
+            format!("`{}` is used in a file that is indexed under more than one path (a symbolic link), so uses through the other path could be missed or the file edited twice", prep.old),
+            sites,
+        ))
     }
 
     // ---- the definition ----

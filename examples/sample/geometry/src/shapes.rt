@@ -1,0 +1,31 @@
+/// A rectangle with whole-number sides.
+pub struct Rect {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    pub fn new(width: u32, height: u32) -> Rect {
+        Rect { width, height }
+    }
+
+    /// The area of the rectangle.
+    pub fn area(&self) -> u32 {
+        self.width * self.height
+    }
+}
+
+pub enum Shape {
+    Square(u32),
+    Wide(Rect),
+    Empty,
+}
+
+/// The area of a shape.
+pub fn area_of(shape: Shape) -> u32 {
+    match shape {
+        Shape::Square(side) => side * side,
+        Shape::Wide(rect) => rect.area(),
+        Shape::Empty => 0,
+    }
+}

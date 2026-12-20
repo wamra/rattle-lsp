@@ -89,6 +89,8 @@ pub struct Layout {
     pub rt_files: Vec<PathBuf>,
     pub rs_files: Vec<PathBuf>,
     pub antt_files: Vec<PathBuf>,
+    /// Symbolic links to files that were listed as files under their own path.
+    pub symlinks: Vec<PathBuf>,
     pub crates: Vec<CrateDef>,
     pub skipped: Vec<NotAnalysed>,
 }
@@ -127,6 +129,9 @@ fn walk(
             let is_file =
                 ft.is_file() || (ft.is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_file()));
             let name = e.file_name().to_string_lossy().into_owned();
+            if ft.is_symlink() && is_file {
+                layout.symlinks.push(path.clone());
+            }
             if ft.is_dir() {
                 if !skip_dir(&name) {
                     stack.push((path, depth + 1));

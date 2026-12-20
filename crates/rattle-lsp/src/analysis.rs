@@ -273,6 +273,8 @@ pub enum RenameRefusal {
     LoneCarriageReturn(RefusalInfo),
     /// The item takes part in a trait.
     TraitMember(RefusalInfo),
+    /// A file to edit is also indexed under another path (a symbolic link).
+    AliasedFile(RefusalInfo),
     /// The edited text does not index as expected, or the workspace moved on while planning.
     VerificationFailed(RefusalInfo),
 }
@@ -305,6 +307,7 @@ impl RenameRefusal {
             | FileBackedModule(i)
             | LoneCarriageReturn(i)
             | TraitMember(i)
+            | AliasedFile(i)
             | VerificationFailed(i) => Some(i),
         }
     }

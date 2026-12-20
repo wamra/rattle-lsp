@@ -1,0 +1,11 @@
+use geometry::clamp;
+use geometry::shapes::{area_of, Rect, Shape};
+
+fn main() -> u32 {
+    let wide = Shape::Wide(Rect::new(3, 4));
+    report(area_of(wide)) + report(area_of(Shape::Square(2)))
+}
+
+fn report(value: u32) -> u32 {
+    clamp(value, 1, 10)
+}
