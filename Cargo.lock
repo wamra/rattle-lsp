@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "rattle-ide"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rattle-syntax",
  "rowan",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "rattle-lsp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lsp-server",
  "lsp-types",
@@ -126,8 +126,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rattle-lsp-select"
+version = "0.1.1"
+
+[[package]]
 name = "rattle-syntax"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rowan",
 ]

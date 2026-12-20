@@ -32,5 +32,17 @@ echo "$targets" | while IFS=: read -r name triple ext; do
     "$image" sh -c "cargo zigbuild --release --locked -p rattle-lsp --target $triple \
       && cp /target/$triple/release/rattle-lsp$ext /out/rattle-lsp-$name$ext"
 done
-chmod +x "$out"/rattle-lsp-* 
+# The Windows entry point of the plugin (bin/rattle-lsp.exe): an amd64 build,
+# which runs natively on x64 and emulated on ARM64, and starts the binary that
+# matches the machine.
+echo "== windows-launcher (x86_64-pc-windows-gnu)"
+rm -f "$out/rattle-lsp-windows-launcher.exe"
+docker run --rm \
+  -v "$root":/work:ro -w /work \
+  -v "$out":/out \
+  -v rattle-lsp-cargo:/usr/local/cargo/registry \
+  -v rattle-lsp-target-cross:/target -e CARGO_TARGET_DIR=/target \
+  "$image" sh -c "cargo zigbuild --release --locked -p rattle-lsp-select --target x86_64-pc-windows-gnu \
+    && cp /target/x86_64-pc-windows-gnu/release/rattle-lsp-select.exe /out/rattle-lsp-windows-launcher.exe"
+chmod +x "$out"/rattle-lsp-*
 ls -l "$out"

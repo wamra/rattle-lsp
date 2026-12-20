@@ -9,12 +9,18 @@
 #            run when RATTLE_CORPUS is set or a pinned copy is cached
 #   cross    scripts/build-release.sh (six targets), scripts/build-plugin.sh,
 #            and `claude plugin validate dist/plugin` when claude is on PATH
-#   macos    dist/rattle-lsp-darwin-arm64: --version and the e2e smoke
+#   macos    dist/plugin/bin/rattle-lsp (the sh launcher) --version;
+#            dist/rattle-lsp-darwin-arm64: --version and the e2e smoke
 #            (fixture, and the corpus when available); darwin-amd64 --version
 #            under Rosetta when it is available
 #   linux    linux-amd64 (and linux-arm64) --version in debian:trixie-slim
-#   windows  --version and a stdio handshake of the windows binaries on the
-#            local VM, through `winci run`
+#   windows  on the local VM, through `winci run`: --version and a stdio
+#            handshake of both windows binaries; the staged plugin started as
+#            Claude Code starts it (Node spawn of bin/rattle-lsp, which runs
+#            bin/rattle-lsp.exe) and through Git Bash; and the end-to-end suite
+#            (scripts/ci/win-e2e.ps1: server session and rename/check commands
+#            on a copy of examples/sample) for the arm64 binary, the amd64
+#            binary and the plugin's bin/rattle-lsp.exe
 #
 # Usage: scripts/ci-local.sh [--skip-cross] [--skip-windows] [--keep-going]
 #   --skip-cross    do not rebuild dist/ (the cross job); later jobs use the
@@ -170,6 +176,11 @@ job_cross() {
 job_macos() {
   need_bin darwin-arm64 || return 1
   check_version "$root/dist/rattle-lsp-darwin-arm64" --version || return 1
+  if [ -x "$root/dist/plugin/bin/rattle-lsp" ]; then
+    check_version "$root/dist/plugin/bin/rattle-lsp" --version || return 1
+  else
+    echo "dist/plugin/bin/rattle-lsp missing: launcher not run"
+  fi
   fx="$logdir/fixture"
   make_fixture "$fx"
   echo "--- smoke: fixture"
@@ -200,6 +211,11 @@ job_linux() {
   out=$(docker run --rm --platform linux/amd64 -v "$root/dist":/d:ro debian:trixie-slim /d/rattle-lsp-linux-amd64 --version) || return 1
   echo "linux-amd64: $out"
   [ "$out" = "$want" ] || { echo "expected '$want'"; return 1; }
+  if [ -x "$root/dist/plugin/bin/rattle-lsp" ]; then
+    out=$(docker run --rm --platform linux/amd64 -v "$root/dist/plugin":/p:ro debian:trixie-slim /p/bin/rattle-lsp --version) || return 1
+    echo "linux-amd64 plugin launcher: $out"
+    [ "$out" = "$want" ] || { echo "expected '$want'"; return 1; }
+  fi
   if need_bin linux-arm64 >/dev/null 2>&1; then
     out=$(docker run --rm --platform linux/arm64 -v "$root/dist":/d:ro debian:trixie-slim /d/rattle-lsp-linux-arm64 --version) || return 1
     echo "linux-arm64: $out"
@@ -217,10 +233,13 @@ job_windows() {
   echo "$st" | grep -q '^running: true' || skip "the Windows VM is not running (winci up starts it)"
   need_bin windows-amd64.exe || return 1
   need_bin windows-arm64.exe || return 1
+  need_bin windows-launcher.exe || return 1
+  [ -d "$root/dist/plugin/bin" ] || { echo "missing dist/plugin (run without --skip-cross)"; return 1; }
   mkdir -p "$stage"
   cp "$root/dist/rattle-lsp-windows-amd64.exe" "$root/dist/rattle-lsp-windows-arm64.exe" "$stage/"
+  cp -R "$root/dist/plugin" "$stage/plugin"
   "$winci_bin" run --repo "$root" -- \
-    "& .\\scripts\\ci\\win-handshake.ps1 .\\.ci-stage\\rattle-lsp-windows-arm64.exe $version; if (\$LASTEXITCODE -ne 0) { exit 1 }; & .\\scripts\\ci\\win-handshake.ps1 .\\.ci-stage\\rattle-lsp-windows-amd64.exe $version; if (\$LASTEXITCODE -ne 0) { exit 1 }" \
+    "& .\\scripts\\ci\\win-handshake.ps1 .\\.ci-stage\\rattle-lsp-windows-arm64.exe $version; if (\$LASTEXITCODE -ne 0) { exit 1 }; & .\\scripts\\ci\\win-handshake.ps1 .\\.ci-stage\\rattle-lsp-windows-amd64.exe $version; if (\$LASTEXITCODE -ne 0) { exit 1 }; & .\\scripts\\ci\\win-plugin.ps1 .\\.ci-stage\\plugin $version; if (\$LASTEXITCODE -ne 0) { exit 1 }; foreach (\$t in @(@('.\\.ci-stage\\rattle-lsp-windows-arm64.exe','arm64'), @('.\\.ci-stage\\rattle-lsp-windows-amd64.exe','amd64'), @('.\\.ci-stage\\plugin\\bin\\rattle-lsp.exe','plugin-launcher'))) { & .\\scripts\\ci\\win-e2e.ps1 \$t[0] \$t[1]; if (\$LASTEXITCODE -ne 0) { exit 1 } }" \
     || return 1
 }
 

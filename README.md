@@ -1,7 +1,7 @@
 # rattle-lsp
 
 A language server for Rattle (`.rt`) files, written in Rust, with a command-line
-`rename` and `check`, packaged as a Claude Code plugin. Version 0.1.0 (the
+`rename` and `check`, packaged as a Claude Code plugin. Version 0.1.1 (the
 workspace version in `Cargo.toml`). Licensed under Apache-2.0 (`LICENSE`,
 `NOTICE`).
 
@@ -13,8 +13,13 @@ As a Claude Code plugin:
     claude plugin install rattle-lsp@wammy-plugins
 
 The plugin starts `bin/rattle-lsp serve` for `.rt` files and ships the six
-binaries (macOS, Linux, Windows; amd64 and arm64). To build from source see
-[Build](#build).
+binaries (macOS, Linux, Windows; amd64 and arm64). `bin/rattle-lsp` is a `sh`
+script that runs the binary for the OS and CPU. On Windows, where a process
+started without a shell does not run a `sh` script, `bin/rattle-lsp.exe` sits
+next to it: Windows adds `.exe` to the name `bin/rattle-lsp`, and that program
+starts `rattle-lsp-windows-arm64.exe` on an ARM64 machine and
+`rattle-lsp-windows-amd64.exe` otherwise (see [Windows](#windows)). To build
+from source see [Build](#build).
 
 ## What it does
 
@@ -137,9 +142,35 @@ test checked its properties (a) to (c) on 10 locals and 10 items.
 | Linux amd64 | `--version` of the static binary in `debian:trixie-slim` under emulation |
 | macOS arm64 | `--version` and the stdio smoke test (`scripts/e2e-smoke.py`) on a fixture workspace and on the upstream tree |
 | macOS amd64 | `--version` under Rosetta |
-| Windows arm64, amd64 | `--version` and an initialize / shutdown handshake on a local Windows VM; no workspace is analysed there |
+| Windows arm64 (Windows 11 on ARM, local VM) | `--version` and an initialize / shutdown handshake; the end-to-end suite `scripts/ci/win-e2e.ps1` on the arm64 binary (40 checks: a server session over stdio on a copy of `examples/sample` in a directory whose name has a space and a non-ASCII letter, with editor-style and plain `file:` URIs, a CRLF file and a non-ASCII comment; `check`, `rename` dry run and `--apply`, a refusal, paths with backslashes, forward slashes and a lower-case drive letter) |
+| Windows amd64 (same VM, under emulation) | the same handshake and the same 40 checks on the amd64 binary |
+| Windows plugin entry point | `bin/rattle-lsp` started by Node `child_process.spawn` without a shell (`scripts/ci/win-plugin.ps1`): `--version`, the exit code of the binary, a handshake, which binary ran (arm64 on the ARM64 VM), shutdown and exit, no server process left after the launcher is killed; the 40 checks again through `bin/rattle-lsp.exe`; `bin/rattle-lsp` under Git Bash |
 
-The `rename` and `check` commands are tested on Linux only.
+Not tested: Windows on a physical x64 machine (the amd64 binary was run only
+under emulation on the ARM64 VM), and the plugin started by Claude Code itself
+on Windows (the VM has no `claude` command; the start was tested with Node
+`child_process.spawn`).
+
+### Windows
+
+Claude Code runs the `command` of `.lsp.json`, `${CLAUDE_PLUGIN_ROOT}/bin/rattle-lsp`,
+as a process. The Claude Code documentation says nothing about how Windows
+resolves that name. On the test VM, Node `child_process.spawn` (no shell) of
+the path without an extension: fails with `ENOENT` when only the `sh` script is
+there, fails the same way when a `.cmd` file is added, and runs
+`rattle-lsp.exe` when one is there. The Windows API `CreateProcess` (and .NET
+`Process.Start`) given that path fails with error 193 whenever the `sh` script
+exists, even with `rattle-lsp.exe` beside it, so a client that starts the
+plugin that way cannot run it on Windows.
+
+`bin/rattle-lsp.exe` is the small program in `crates/rattle-lsp-select` (std
+only, built for amd64, about 370 KB). It reads the machine type from
+`PROCESSOR_ARCHITEW6432`, `PROCESSOR_ARCHITECTURE` and `PROCESSOR_IDENTIFIER`
+(the last one names the real CPU, `ARMv8 ...` on ARM64, also for an emulated
+process), starts the matching binary from its own directory with the same
+arguments and standard streams, and exits with its exit code. When the arm64
+binary is missing it starts the amd64 one. If the client kills the launcher
+the server sees its standard input close and exits.
 
 ## Sample workspace
 
@@ -173,9 +204,10 @@ or SKIPPED line per job, then a summary:
 
     scripts/ci-local.sh [--skip-cross] [--skip-windows] [--keep-going]
 
-Jobs: `fmt`, `clippy` (`-D warnings`), `test`, `cross` (six-target build, plugin
-staging, `claude plugin validate`), `macos`, `linux` and `windows` (through
-`winci run`; SKIPPED when the VM is not running). It stops at the first failure
+Jobs: `fmt`, `clippy` (`-D warnings`), `test`, `cross` (six-target build and the
+Windows launcher, plugin staging, `claude plugin validate`), `macos`, `linux`
+and `windows` (through `winci run`: handshake, plugin start, end-to-end suite;
+SKIPPED when the VM is not running). It stops at the first failure
 unless `--keep-going` is given.
 
 `scripts/release-local.sh vX.Y.Z` prepares a release (checks, builds, checksums,
