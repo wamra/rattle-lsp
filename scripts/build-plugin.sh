@@ -22,7 +22,7 @@ for n in $names; do cp "$root/dist/rattle-lsp-$n" "$out/bin/"; done
 cp "$root/scripts/plugin-launcher.sh" "$out/bin/rattle-lsp"
 cp "$root/plugin/.claude-plugin/plugin.json" "$out/.claude-plugin/"
 cp "$root/plugin/.lsp.json" "$out/"
-cp "$root/NOTICE" "$root/README.md" "$out/"
+cp "$root/NOTICE" "$root/THIRD_PARTY_NOTICES.md" "$root/README.md" "$out/"
 if [ -f "$root/LICENSE" ]; then cp "$root/LICENSE" "$out/"; else echo "build-plugin.sh: warning: no LICENSE file" >&2; fi
 chmod +x "$out"/bin/*
 echo "staged $out"
