@@ -1,0 +1,9 @@
+{
+  "name": "rattle-lsp",
+  "version": "0.1.0",
+  "description": "Language server for Rattle (.rt) files: syntax diagnostics, go to definition, find references (exact or candidate), hover with signature, docs, contract clauses and textual links to .antt files, document and workspace symbols, call hierarchy, and rename that refuses when not every use can be resolved. The binary also has rename and check commands. No type inference, completion or formatting.",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "wamra"
+  }
+}
